@@ -2,6 +2,8 @@
 
 A **100% in-browser** custom printable facial interface generator for the **Valve Steam Frame**.
 
+https://thegrunglerwhocodes.github.io/Steam-Frame-Interface-Studio/
+
 Everything runs locally inside your browser using **Pyodide + `manifold-3d` WebAssembly + WebGL2** — **your 3D face scans never leave your device.**
 
 ## Features
