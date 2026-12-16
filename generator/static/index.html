@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
+  <title>Steam Frame Interface Studio — Custom &amp; Generic Generator</title>
+  <link rel="stylesheet" href="./static/styles.css" />
+</head>
+<body>
+<!-- FULL-SCREEN ENGINE BOOT OVERLAY (blocks clicks until CAD runtime is ready) -->
+<div class="boot-overlay" id="bootOverlay">
+  <div class="boot-card">
+    <div class="boot-starburst" aria-label="100% In-Browser!">
+      <svg viewBox="0 0 142 110" aria-hidden="true" focusable="false">
+        <polygon
+          points="70.0,4.0 80.2,22.1 96.9,12.8 99.9,27.7 121.6,24.2 111.1,41.1 131.1,45.2 117.5,56.0 136.3,67.7 111.9,71.2 119.5,86.5 99.9,84.3 98.9,102.4 80.2,89.9 70.0,104.4 59.4,91.0 40.8,102.9 41.6,82.9 21.5,85.9 26.8,71.7 5.7,67.3 23.5,56.0 8.2,45.1 27.2,40.4 16.9,23.2 41.3,28.8 42.8,12.3 59.3,20.7"
+          fill="#00c5a0"
+          stroke="#0b1520"
+          stroke-width="2.5"
+          stroke-linejoin="miter"
+        />
+      </svg>
+      <span class="boot-starburst-text" id="bootBadge">100%<br />IN-BROWSER!</span>
+    </div>
+    <div class="boot-brand">
+      <div class="boot-title">Steam Frame Interface Studio</div>
+      <div class="boot-sub">Custom Face-Scan &amp; Spacer CAD Generator</div>
+    </div>
+    <div class="boot-pct-row">
+      <span id="bootPct">0%</span>
+    </div>
+    <div class="boot-printer" id="bootPrinter" aria-hidden="true">
+      <!-- Ghost blueprint + build plate -->
+      <svg class="boot-printer-svg" viewBox="0 0 160 112" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <path id="sfLogoPath" fill-rule="evenodd"
+            d="M 55.0,9.5 L 37.0,11.6 L 24.0,15.6 L 19.5,17.9 L 14.0,22.1 L 7.5,30.7 L 3.4,44.0 L 2.8,53.5 L 3.4,63.5 L 5.7,74.0 L 7.5,79.0 L 11.3,86.0 L 16.0,91.8 L 24.5,97.6 L 30.5,99.7 L 35.0,100.3 L 48.5,100.0 L 50.5,98.9 L 54.5,94.8 L 57.5,93.8 L 61.0,91.5 L 72.7,77.0 L 75.5,74.4 L 79.5,73.1 L 84.5,74.8 L 88.1,78.5 L 96.5,89.7 L 101.5,93.5 L 105.0,94.8 L 109.0,98.9 L 111.0,100.0 L 124.5,100.3 L 129.0,99.7 L 138.5,95.7 L 143.8,91.5 L 150.0,83.2 L 153.5,75.0 L 156.0,64.0 L 156.7,55.0 L 156.0,43.5 L 154.0,35.7 L 150.1,27.5 L 145.5,22.1 L 140.0,17.9 L 135.5,15.6 L 121.5,11.5 L 102.0,9.2 L 88.0,9.2 L 85.0,11.0 L 83.0,11.2 L 75.0,11.1 L 71.0,9.2 Z M 60.5,19.9 L 44.7,21.5 L 30.7,25.5 L 26.5,27.5 L 21.0,31.5 L 15.4,38.0 L 13.2,42.0 L 11.1,49.5 L 11.2,66.0 L 13.4,73.5 L 15.4,77.5 L 18.7,82.0 L 23.0,85.8 L 26.8,88.0 L 33.0,90.2 L 46.0,91.1 L 52.5,90.0 L 59.2,85.5 L 66.5,75.5 L 71.0,70.7 L 75.2,68.5 L 79.0,68.0 L 84.0,68.4 L 88.2,70.5 L 93.0,75.5 L 100.3,85.5 L 105.9,89.5 L 109.0,90.5 L 119.0,91.1 L 128.0,89.9 L 136.1,86.0 L 142.0,80.5 L 146.0,73.8 L 148.2,66.5 L 148.5,50.0 L 146.3,42.0 L 144.1,38.0 L 136.5,29.9 L 128.8,25.5 L 114.5,21.5 L 96.5,19.6 Z M 61.5,22.4 L 45.0,24.1 L 31.5,27.8 L 24.0,32.1 L 17.8,38.5 L 15.6,42.5 L 13.5,49.5 L 13.7,66.0 L 15.7,73.0 L 17.8,77.0 L 24.0,83.5 L 27.2,85.5 L 34.0,87.8 L 46.0,88.4 L 51.5,87.7 L 57.0,84.2 L 66.0,72.3 L 70.0,68.5 L 74.5,66.1 L 79.0,65.3 L 84.8,66.0 L 89.5,68.5 L 93.5,72.3 L 102.5,84.2 L 109.0,87.9 L 120.0,88.4 L 127.5,87.3 L 135.5,83.5 L 141.7,77.0 L 143.8,73.0 L 145.8,66.0 L 146.0,49.5 L 143.9,42.5 L 141.7,38.5 L 135.4,32.0 L 128.0,27.8 L 122.5,25.9 L 113.5,24.0 L 96.5,22.3 Z" />
+          <pattern id="sfPrintLayers" width="160" height="4.2" patternUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="160" height="2.7" fill="#00c5a0" />
+            <rect x="0" y="2.7" width="160" height="0.8" fill="#4de0c3" opacity="0.55" />
+            <rect x="0" y="3.5" width="160" height="0.7" fill="#076e5c" opacity="0.78" />
+          </pattern>
+          <pattern id="sfPrintLayersErr" width="160" height="4.2" patternUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="160" height="2.8" fill="#ff2e4c" />
+            <rect x="0" y="2.8" width="160" height="1.4" fill="#991b2e" opacity="0.7" />
+          </pattern>
+        </defs>
+        <!-- Faint blueprint ghost of the full Steam Frame logo -->
+        <use href="#sfLogoPath" fill="rgba(0, 197, 160, 0.08)" stroke="rgba(148, 163, 184, 0.28)" stroke-width="1.2" />
+        <!-- 3D printer build plate -->
+        <rect x="6" y="103" width="148" height="3" fill="#2f435b" />
+        <rect x="6" y="102" width="148" height="1" fill="rgba(0, 197, 160, 0.45)" />
+      </svg>
+
+      <!-- Printed layer-by-layer fill (clipped upward as progress rises) -->
+      <div class="boot-printer-fill" id="bootPrintFill">
+        <svg class="boot-printer-svg" viewBox="0 0 160 112" xmlns="http://www.w3.org/2000/svg">
+          <use class="boot-layer-use" href="#sfLogoPath" fill="url(#sfPrintLayers)" />
+        </svg>
+      </div>
+
+      <!-- Active print gantry: glowing extrusion seam + sweeping nozzle head -->
+      <div class="boot-printer-gantry" id="bootPrintGantry">
+        <div class="boot-gantry-beam"></div>
+        <div class="boot-nozzle-track">
+          <div class="boot-nozzle">
+            <div class="boot-nozzle-block"></div>
+            <div class="boot-nozzle-tip"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="boot-meta">
+      <span id="bootStage">Initializing CAD engine...</span>
+    </div>
+    <div class="boot-note" id="bootNote">
+      <div>Loading local WebAssembly CAD kernel &amp; Valve reference geometry.</div>
+      <div class="boot-privacy">Your face scans never leave your device!</div>
+    </div>
+    <button type="button" class="btn btn-primary hidden" id="btnBootRetry" style="margin-top:12px;">↻ Retry Loading Engine</button>
+  </div>
+</div>
+
+<div class="layout">
+  <!-- LEFT CONTROL SIDEBAR -->
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>Steam Frame Interface Studio</h1>
+      <div class="sub">Build a custom facial interface based on 3D scans of your face!</div>
+    </div>
+
+    <div class="sidebar-scroll">
+      <!-- STEP 1: CUSTOM INTERFACE TYPE -->
+      <div class="section step-open" id="secBuildType" data-step-card data-step-key="mode">
+        <div class="section-head">
+          <div class="section-title"><span class="step-num">1</span> Custom Interface Type</div>
+          <div class="step-head-right">
+            <span class="step-chip" id="chipStepMode">1-Piece TPU</span>
+            <span class="step-chev">▼</span>
+          </div>
+        </div>
+        <div class="step-body">
+          <div class="mode-grid-3">
+            <button class="mode-btn active" data-mode="custom_1piece_tpu">
+              1-Piece TPU
+              <small>Single print, cheap and easy</small>
+            </button>
+            <button class="mode-btn" data-mode="custom_face">
+              Custom 2-Piece
+              <small>Multi-print, expensive and difficult</small>
+            </button>
+            <button class="mode-btn" data-mode="stock_spacer">
+              Custom Spacer
+              <small>Uses stock cushion</small>
+            </button>
+          </div>
+          <div class="mode-summary" id="modeSummary"></div>
+          <div class="step-footer-nav">
+            <button type="button" class="btn-step-next" data-step-next>Continue →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: FACE SCAN & LANDMARKS (Only for Custom 1-Piece TPU & Custom 2-Piece) -->
+      <div class="section" id="secFaceScan" data-step-card data-step-key="scan">
+        <div class="section-head">
+          <div class="section-title"><span class="step-num">2</span> Face Scan &amp; Landmarks</div>
+          <div class="step-head-right">
+            <span class="step-chip" id="chipStepScan">No scan yet</span>
+            <span class="step-chev">▼</span>
+          </div>
+        </div>
+        <div class="step-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="font-size:11px; color:var(--muted);">Need help capturing a scan?</span>
+            <button type="button" class="btn btn-sm" id="btnOpenScanGuide">ℹ Scan Guide</button>
+          </div>
+          <div class="dropzone" id="dropzone">
+            <div>Drop 1 or more face scans, or <b>click to browse</b></div>
+            <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">
+              Accepted filetypes: <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b>
+            </div>
+            <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">
+              Max upload: <b>up to 20 scans</b> (<b>500 MB</b> total, <b>150 MB</b>/file — auto-compressed 1-by-1)
+            </div>
+            <div class="file-list" id="scanFileList">No scans selected</div>
+            <input type="file" id="scanFileInput" multiple accept=".ply,.obj,.stl,.glb,.gltf" class="hidden" />
+          </div>
+
+          <details class="sub-details">
+            <summary>Scan import &amp; fusion options</summary>
+            <div class="field" id="wrapFusionMethod">
+              <label>Surface Fusion Method</label>
+              <select id="scanFusionMethod">
+                <option value="poisson" selected>3D Screened Poisson (Smoothest)</option>
+                <option value="spherical">Spherical Depth Average</option>
+              </select>
+            </div>
+            <div id="browserFusionNote" class="hidden" style="font-size:10.5px; color:var(--muted); margin-bottom:7px; line-height:1.4;">
+              In-browser fusion uses <b>Spherical Depth Averaging</b> with automatic hole-filling, bilateral ripple filtering &amp; Taubin polish.
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label>Units</label>
+                <select id="scanUnitMode">
+                  <option value="auto" selected>Auto (m/cm/mm)</option>
+                  <option value="m">Meters (iPhone)</option>
+                  <option value="cm">Centimeters</option>
+                  <option value="mm">Millimeters</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Orientation</label>
+                <select id="scanOrientation">
+                  <option value="y_up_z_fwd" selected>Y-Up, +Z Fwd</option>
+                  <option value="y_up_z_back">Y-Up, -Z Fwd</option>
+                  <option value="z_up_y_neg_fwd">Z-Up, -Y Fwd</option>
+                  <option value="z_up_y_pos_fwd">Z-Up, +Y Fwd</option>
+                </select>
+              </div>
+            </div>
+          </details>
+
+          <button class="btn btn-primary" id="btnFuseScans" style="width:100%; margin-top:7px;" disabled>
+            Fuse &amp; Average Scan(s)
+          </button>
+
+          <!-- Appears once fused -->
+          <div id="fusionStats" class="hidden sub-group">
+            <div class="pill-metric" style="margin-bottom:7px;">
+              <span>Scan Alignment</span><b id="statIcp">—</b>
+            </div>
+
+            <div class="sub-label">Verify Landmarks (Click on 3D Face)</div>
+            <div class="row-3" style="margin-bottom:7px;">
+              <button class="btn btn-sm btn-pick" data-pick="pupil_L"><span class="dot-pL">●</span> L Pupil</button>
+              <button class="btn btn-sm btn-pick" data-pick="pupil_R"><span class="dot-pR">●</span> R Pupil</button>
+              <button class="btn btn-sm btn-pick" data-pick="nose_tip"><span class="dot-nose">●</span> Nose Tip</button>
+            </div>
+            <div class="row-2">
+              <div class="pill-metric"><span>IPD</span><b id="statIpd">—</b></div>
+              <div class="pill-metric"><span>Nose → Lens</span><b id="statNose">—</b></div>
+            </div>
+            <div class="field" style="margin-top:9px;">
+              <label>Headset Lens IPD Preview <span class="val" id="valIpdAudit">64.0 mm</span></label>
+              <input type="range" id="ipdAudit" min="58.0" max="72.0" step="0.5" value="64.0" />
+            </div>
+
+            <!-- Android / Photogrammetry Known-IPD Scale Calibration (beta) -->
+            <div class="photogrammetry-box">
+              <label class="toggle-row" style="margin-bottom:0; padding:7px 8px;">
+                <input type="checkbox" id="optPhotogrammetryScale" />
+                <div>
+                  <div class="t-label">Android / Photogrammetry Scale <span class="beta-tag">(beta)</span></div>
+                  <div class="t-desc">Rescale uncalibrated photogrammetry scans using your exact known IPD.</div>
+                </div>
+              </label>
+              <div id="wrapPhotogrammetryIpd" class="hidden" style="margin-top:7px;">
+                <div class="row-2" style="align-items:end;">
+                  <div class="field" style="margin-bottom:0;">
+                    <label>Known Real IPD (mm)</label>
+                    <input type="number" id="knownIpdMm" value="64.0" step="0.5" min="50.0" max="78.0" />
+                  </div>
+                  <div class="pill-metric" style="height:30px;">
+                    <span>Scale</span><b id="statIpdScale">×1.000</b>
+                  </div>
+                </div>
+                <div class="photo-ipd-warn">
+                  ⚠ <b>Known IPD is critical for scale:</b> verify both L/R Pupil dots directly on your pupils above and enter your exact real IPD so the print matches true millimeters.
+                </div>
+              </div>
+            </div>
+            <div style="font-size:10.5px; color:var(--muted); margin-top:7px;">
+              Fine-tune face position, smoothing &amp; snugness in the <b>Live Cushion Tuner</b> once generated.
+            </div>
+          </div>
+
+          <div class="step-footer-nav">
+            <button type="button" class="btn-step-next" id="btnScanContinue" data-step-next disabled title="Fuse your face scan first to continue (you can still click any step header to inspect options)">Continue →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: OPTIONAL AMBILIGHT PRO ADD-ONS -->
+      <div class="section" id="secAddons" data-step-card data-step-key="addons">
+        <div class="section-head">
+          <div class="section-title"><span class="step-num">3</span> Optional Add-Ons</div>
+          <div class="step-head-right">
+            <span class="step-chip" id="chipStepAddons">None</span>
+            <span class="step-chev">▼</span>
+          </div>
+        </div>
+        <div class="step-body">
+          <label class="toggle-row" style="margin-bottom:8px;">
+            <input type="checkbox" id="optAmvrClearance" />
+            <div>
+              <div class="t-label">AMVR Prescription Insert V1</div>
+              <div class="t-desc">Carve extra inner-rim clearance and audit face &amp; gasket against AMVR v1 Rx lens inserts.</div>
+            </div>
+          </label>
+          <label class="toggle-row" style="margin-bottom:8px;">
+            <input type="checkbox" id="optTundraMount" />
+            <div>
+              <div class="t-label">Tundra Tracker Brow Mount</div>
+              <div class="t-desc">Flat Y=54.50 saddle + 2× M2×2 insert bores + auto-bundles +10 mm honeycomb vented Tundra mount STL (0 supports).</div>
+            </div>
+          </label>
+          <label class="toggle-row" style="border-color:rgba(0,197,160,0.38);">
+            <input type="checkbox" id="optEnableAmbilight" />
+            <div>
+              <div class="t-label">Ambilight Pro Hardware <span class="beta-tag">(beta)</span></div>
+              <div class="t-desc">Expand to configure LED array cradles, wire routing channels, and Forehead Pod mount.</div>
+            </div>
+          </label>
+          <div class="toggle-list hidden" id="ambilightOptionsWrap" style="margin-top:8px; padding-left:10px; border-left:2px solid rgba(0,197,160,0.38);">
+            <label class="toggle-row">
+              <input type="checkbox" id="optLedCradles" />
+              <div>
+                <div class="t-label">LED Array Cradles (Flex Wing v0.5)</div>
+                <div class="t-desc">Open-top lay-in LED cradles + auto-bundles locked SLS diffusers &amp; LightDims template.</div>
+              </div>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="optWireRouting" />
+              <div>
+                <div class="t-label">Wire Routing &amp; Brow Chutes</div>
+                <div class="t-desc">Recessed rear-brow JST-SH channels + drop-in chutes (X = ±13.8 mm).</div>
+              </div>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="optPodMount" />
+              <div>
+                <div class="t-label">Forehead Pod Brow Mount (Steam Aero v0.5)</div>
+                <div class="t-desc">Flat Y=54.50 saddle + 2× M2×2 insert bores + auto-bundles updated Steam Aero XIAO Pod STLs (base, aero lid, slider cap, thermal shelf).</div>
+              </div>
+            </label>
+          </div>
+          <div id="browMountSharedHint" class="hidden inline-hint">
+            ℹ Both Tundra Tracker and Forehead Pod share the same top-brow M2 saddle — both STL sets will be bundled in your ZIP so you can swap between them.
+          </div>
+          <div class="step-footer-nav">
+            <button type="button" class="btn-step-next" data-step-next>Continue →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 4: HARDWARE, PRINT & OUTPUTS -->
+      <div class="section" id="secHardware" data-step-card data-step-key="hardware">
+        <div class="section-head">
+          <div class="section-title"><span class="step-num">4</span> Hardware &amp; Print Outputs</div>
+          <div class="step-head-right">
+            <span class="step-chip" id="chipStepHardware">Ø5×3 mm</span>
+            <span class="step-chev">▼</span>
+          </div>
+        </div>
+        <div class="step-body">
+
+        <!-- Spacer Thickness (ONLY in Stock Spacer mode) -->
+        <div id="spacerControls" class="hidden" style="margin-bottom:10px;">
+          <div class="field">
+            <label>Spacer Thickness ΔZ <span class="val" id="valSpacerDz">8.0 mm</span></label>
+            <input type="range" id="spacerDz" min="5.5" max="14.0" step="0.5" value="8.0" />
+          </div>
+          <div class="field" id="wrapWingZShift">
+            <label>LED Wing Z-Shift (for Rx clearance) <span class="val" id="valWingShift">2.0 mm</span></label>
+            <input type="range" id="wingZShift" min="0.0" max="6.0" step="0.5" value="2.0" />
+          </div>
+        </div>
+
+        <!-- Magnets -->
+        <div class="field">
+          <label id="lblFrontMagnet">Magnet Size (6× seats)</label>
+          <select id="magnetPreset">
+            <option value="5x3" selected>Ø5×3 mm (standard)</option>
+            <option value="5x2">Ø5×2 mm (slim)</option>
+            <option value="6x2">Ø6×2 mm</option>
+            <option value="7x2">Ø7×2 mm (Valve OEM)</option>
+            <option value="custom">Custom Size...</option>
+          </select>
+        </div>
+        <div class="row-2 hidden" id="customMagnetWrap" style="margin-bottom:8px;">
+          <div class="field">
+            <label>Pocket Ø (mm)</label>
+            <input type="number" id="magnetD" value="5.30" step="0.05" min="3.0" max="8.5" />
+          </div>
+          <div class="field">
+            <label>Depth (mm)</label>
+            <input type="number" id="magnetDepth" value="3.20" step="0.05" min="1.2" max="5.0" />
+          </div>
+        </div>
+
+        <!-- Rear Magnets (ONLY in Custom Spacer mode) -->
+        <div id="wrapRearMagnet" class="hidden" style="margin-top:8px;">
+          <div class="field">
+            <label>Rear Magnet Size (6× seats, interface side)</label>
+            <select id="rearMagnetPreset">
+              <option value="5x2" selected>Ø5×2 mm (slim)</option>
+              <option value="5x3">Ø5×3 mm (standard)</option>
+              <option value="6x2">Ø6×2 mm</option>
+              <option value="7x2">Ø7×2 mm (Valve OEM)</option>
+              <option value="custom">Custom Size...</option>
+            </select>
+          </div>
+          <div class="row-2 hidden" id="customRearMagnetWrap" style="margin-bottom:8px;">
+            <div class="field">
+              <label>Rear Ø (mm)</label>
+              <input type="number" id="rearMagnetD" value="5.30" step="0.05" min="3.0" max="8.5" />
+            </div>
+            <div class="field">
+              <label>Rear Depth (mm)</label>
+              <input type="number" id="rearMagnetDepth" value="2.20" step="0.05" min="1.2" max="5.0" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Brow Fastener Type (ONLY when Tundra Tracker or Forehead Pod is enabled) -->
+        <div id="wrapBrowFastener" class="sub-group hidden">
+          <div class="sub-label">Brow Mount Fasteners (15.0 mm Rev 6)</div>
+          <div class="seg-group" id="segBrowFastener">
+            <button type="button" class="seg-btn active" data-val="heatset">M2 Heat-Set Inserts</button>
+            <button type="button" class="seg-btn" data-val="selftap">M2 Self-Tapping</button>
+          </div>
+        </div>
+
+        <!-- Carrier Print Process (Hidden in 1-Piece TPU mode) -->
+        <div id="wrapPrintTarget" class="sub-group">
+          <div class="sub-label">Carrier / Spacer Print Process</div>
+          <div class="seg-group" id="segPrintTarget">
+            <button type="button" class="seg-btn active" data-val="fdm">Home FDM</button>
+            <button type="button" class="seg-btn" data-val="mjf">MJF PA12</button>
+            <button type="button" class="seg-btn" data-val="both">Both</button>
+          </div>
+          <div class="field hidden" id="wrapMjfWall" style="margin-top:8px;">
+            <label>MJF Shell Wall Thickness <span class="val" id="valMjfWall">2.0 mm</span></label>
+            <input type="range" id="mjfWallMm" min="1.6" max="2.6" step="0.1" value="2.0" />
+          </div>
+        </div>
+
+        <!-- Magnet Fit Tolerance & Mesh Export Quality -->
+        <div class="sub-group">
+          <div class="sub-label">Magnet Fit Tolerance</div>
+          <div class="seg-group" id="segFitTolerance" style="margin-bottom:9px;">
+            <button type="button" class="seg-btn" data-val="tight">Tight (-0.10)</button>
+            <button type="button" class="seg-btn active" data-val="standard">Standard</button>
+            <button type="button" class="seg-btn" data-val="loose">Loose (+0.15)</button>
+          </div>
+          <div class="sub-label">Mesh Export Quality</div>
+          <div class="seg-group" id="segMeshQuality">
+            <button type="button" class="seg-btn" data-val="fast">Fast</button>
+            <button type="button" class="seg-btn active" data-val="standard">Standard</button>
+            <button type="button" class="seg-btn" data-val="ultra">Ultra-Fine</button>
+          </div>
+          <div class="mesh-quality-note" id="meshQualityNote">
+            Tip: Use <b>Fast</b> on older laptops or mobile devices; <b>Ultra-Fine</b> uses ~2–3× more RAM &amp; build time.
+          </div>
+        </div>
+
+        <!-- Slicer & Printability -->
+        <div class="sub-group">
+          <div class="sub-label">Slicer &amp; Printability</div>
+          <div class="toggle-list">
+            <label class="toggle-row">
+              <input type="checkbox" id="optAutoOrient" />
+              <div>
+                <div class="t-label">Auto-Orient STLs for Slicer</div>
+                <div class="t-desc">Export ZIP STLs rotated top-brow-down onto Z=0 for OrcaSlicer / Bambu Studio (3D preview stays aligned on headset).</div>
+              </div>
+            </label>
+            <label class="toggle-row">
+              <input type="checkbox" id="optFlatPrintFace" />
+              <div>
+                <div class="t-label">Flat Top Print-Bed Face</div>
+                <div class="t-desc">Add a flat landing face across the top outer brow of the cushion / gasket for easy, rock-solid bed-down printing.</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Cushion Attachment (ONLY in 2-Piece modes) -->
+        <div id="pegControls" class="sub-group">
+          <div class="sub-label">Cushion Attachment</div>
+          <div class="seg-group" id="segPegMode" style="margin-bottom:8px;">
+            <button type="button" class="seg-btn active" data-val="pegged">Mushroom Pegs</button>
+            <button type="button" class="seg-btn" data-val="velcro_pegless">Velcro (Pegless)</button>
+          </div>
+          <div id="pegOptionsWrap">
+            <div class="row-2">
+              <div class="field">
+                <label>Peg Size (min 3.2 / 4.6)</label>
+                <select id="pegPreset">
+                  <option value="std" selected>Standard (3.2 / 4.6 — Min)</option>
+                  <option value="fdm_strong">FDM Reinforced (3.8 / 5.4)</option>
+                  <option value="heavy">Heavy Duty (4.4 / 6.2)</option>
+                  <option value="custom">Custom Dims...</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Peg Count</label>
+                <select id="pegCount">
+                  <option value="8">8 (4L + 4R)</option>
+                  <option value="10">10 (5L + 5R)</option>
+                  <option value="12" selected>12 (6L + 6R)</option>
+                </select>
+              </div>
+            </div>
+            <div id="customPegDimsWrap" class="hidden" style="margin-top:6px;">
+              <div class="row-2">
+                <div class="field">
+                  <label>Neck Ø (≥ 3.2 mm)</label>
+                  <input type="number" id="pegNeckD" value="3.20" step="0.1" min="3.2" max="5.5" />
+                </div>
+                <div class="field">
+                  <label>Head Ø (≥ 4.6 mm)</label>
+                  <input type="number" id="pegHeadD" value="4.60" step="0.1" min="4.6" max="7.2" />
+                </div>
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label>Neck Len (≥ 1.6 mm)</label>
+                  <input type="number" id="pegNeckLen" value="1.60" step="0.1" min="1.6" max="3.2" />
+                </div>
+                <div class="field">
+                  <label>Head Len (≥ 1.8 mm)</label>
+                  <input type="number" id="pegHeadLen" value="1.80" step="0.1" min="1.8" max="3.5" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Optional Extras (2-Part Mold, Fit-Check Ring, Brow Text) -->
+        <div id="extrasGroup" class="sub-group">
+          <div class="sub-label">Extras</div>
+          <div class="toggle-list">
+            <label class="toggle-row" id="wrapBuildMold">
+              <input type="checkbox" id="optBuildMold" checked />
+              <div>
+                <div class="t-label">2-Part ASA Silicone Cast Mold</div>
+                <div class="t-desc">Flat-plate Half A + Half B (0 supports, 7 vents).</div>
+              </div>
+            </label>
+            <label class="toggle-row" id="wrapFitRing">
+              <input type="checkbox" id="optFitRing" checked />
+              <div>
+                <div class="t-label">1-Piece Fit-Check Ring</div>
+                <div class="t-desc">Quick PLA print to verify comfort before casting silicone.</div>
+              </div>
+            </label>
+          </div>
+          <div class="field" id="wrapBrowText" style="margin-top:8px;">
+            <label>Optional Brow Deboss Text</label>
+            <input type="text" id="browText" placeholder="e.g. YourName (optional)" maxlength="18" />
+          </div>
+        </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SIDEBAR FOOTER CTA -->
+    <div class="sidebar-footer">
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-text">
+          <span id="progressStage">Preparing...</span>
+          <span id="progressPct">0%</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      </div>
+      <div style="display:flex; gap:6px;">
+        <button class="btn btn-primary" id="btnGenerate" style="flex:1; padding:10px 12px; font-size:13px;">
+          Generate &amp; Run 3D Audit
+        </button>
+        <button class="btn btn-sm" id="btnImportCfg" title="Load saved config.json">Load JSON</button>
+        <input type="file" id="cfgFileInput" accept=".json" class="hidden" />
+      </div>
+      <div class="cad-credit">
+        Reference headset geometry derived from Valve's official public Steam Frame CAD STEP release.
+      </div>
+    </div>
+  </aside>
+
+  <!-- RIGHT INTERACTIVE 3D VIEWPORT -->
+  <main class="viewport-wrap">
+    <canvas id="glCanvas"></canvas>
+
+    <div class="pick-banner" id="pickBanner">Click directly on the 3D face scan to place landmark...</div>
+
+    <!-- Top Floating Toolbar -->
+    <div class="top-bar">
+      <div class="toolbar-group">
+        <button class="btn btn-sm" id="btnUndo" title="Undo (Ctrl+Z)" disabled>↩ Undo</button>
+        <button class="btn btn-sm" id="btnRedo" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>↪ Redo</button>
+      </div>
+      <div class="toolbar-group">
+        <button class="btn btn-sm" data-cam="iso">Iso</button>
+        <button class="btn btn-sm" data-cam="front">Front</button>
+        <button class="btn btn-sm" data-cam="back">Eye Side</button>
+        <button class="btn btn-sm" data-cam="side">Side</button>
+        <button class="btn btn-sm" data-cam="top">Top</button>
+        <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; margin-left:6px; cursor:pointer; color:#fecdd3;">
+          <input type="checkbox" id="chkXrayConflicts" checked style="accent-color:#ff2e4c;" />
+          X-Ray Conflicts
+        </label>
+      </div>
+      <div class="toolbar-group hidden" id="exportActions">
+        <button class="btn btn-sm hidden" id="btnShowSlices">Cross-Sections</button>
+        <a class="btn btn-success btn-sm hidden" id="btnDownloadZip" href="#" download>⬇ Download ZIP</a>
+      </div>
+    </div>
+
+    <!-- Floating Undo/Auto-Fix Toast -->
+    <div class="toast" id="toast"></div>
+
+    <!-- Floating Layer Toggles -->
+    <div class="layers-panel">
+      <h3>3D Scene Layers</h3>
+      <div id="layerList">
+        <div style="color:var(--muted); font-size:11px;">Loading Valve reference geometry...</div>
+      </div>
+    </div>
+
+    <!-- Bottom-Left Floating Stack: Live Cushion Tuner + Auto-Collapsing Audit Drawer -->
+    <div class="bottom-left-stack">
+      <div class="live-editor-card hidden" id="liveEditorCard">
+        <div class="live-editor-header" id="liveEditorHeader">
+          <div class="live-editor-title">
+            <span>✨ Live Cushion Tuner</span>
+            <span class="live-pill" id="liveStatusPill">Ready</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:7px;">
+            <button type="button" class="btn-apply-live hidden" id="btnApplyLive">Apply &amp; Rebuild</button>
+            <span style="font-size:11px; color:var(--muted);" id="liveToggleLbl">▼ Hide</span>
+          </div>
+        </div>
+        <div class="live-editor-body" id="liveEditorBody">
+          <div class="live-tabs">
+            <button type="button" class="live-tab-btn active" data-live-tab="cushion">Cushion &amp; Comfort</button>
+            <button type="button" class="live-tab-btn" data-live-tab="position">Face Position</button>
+          </div>
+
+          <!-- TAB A: CUSHION & COMFORT -->
+          <div class="live-tab-pane" id="livePaneCushion">
+            <div class="preset-pills">
+              <button type="button" class="preset-pill" data-mat-preset="firm_tpu" data-tip="Zero squeeze with crisp edges — best for firmer 95A TPU where the cushion shouldn't press deeply into skin.">Firm TPU (95A)</button>
+              <button type="button" class="preset-pill" data-mat-preset="soft_tpu" data-tip="Light +0.25 mm preload and softer roll — ideal for foaming TPU (LW-TPU) or compliant 85A TPU.">Soft / Foam TPU</button>
+              <button type="button" class="preset-pill" data-mat-preset="silicone" data-tip="Extra +0.50 mm squish preload and wider flare so ultra-soft cast silicone seals evenly without light leaks.">Silicone (00-30)</button>
+            </div>
+            <div class="row-2">
+              <div class="field" data-tip="Blends out 3D-scan ripples and small bumps along the face contact surface. 0% follows the raw scan; 100% creates an ultra-smooth molded curve.">
+                <label>Surface Smoothing <span class="val" id="valSmoothness">60%</span></label>
+                <input type="range" id="surfaceSmoothness" min="0" max="100" step="5" value="60" />
+              </div>
+              <div class="field" data-tip="Averages the left and right halves of your face scan together. 0% keeps your exact natural shape; 100% makes the cushion perfectly mirror-symmetric.">
+                <label>Symmetry Blend <span class="val" id="valSymmetry">0%</span></label>
+                <input type="range" id="symmetryBlend" min="0" max="100" step="5" value="0" />
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field" data-tip="Pushes the entire face contact surface slightly deeper into soft tissue for a tighter seal (+mm = snugger preload for soft foam/silicone; −mm = looser fit).">
+                <label>Overall Snugness <span class="val" id="valSqueeze">0.00 mm</span></label>
+                <input type="range" id="squeezeMm" min="-1.0" max="2.5" step="0.25" value="0.0" />
+              </div>
+              <div class="field" data-tip="Adds extra inward preload specifically along the left & right temples to close side light leaks without squeezing your forehead or nose.">
+                <label>Temple Snugness <span class="val" id="valTempleSq">0.00 mm</span></label>
+                <input type="range" id="templeSqueeze" min="0.0" max="3.0" step="0.25" value="0.0" />
+              </div>
+            </div>
+            <div class="row-3">
+              <div class="field" data-tip="Widens the cushion inward toward the lenses for extra contact area. Keep low (0–0.5 mm) if using prescription inserts or wide IPD.">
+                <label>In Flare <span class="val" id="valFlareIn">0.00</span></label>
+                <input type="range" id="flareIn" min="0.0" max="2.5" step="0.25" value="0.0" />
+              </div>
+              <div class="field" data-tip="Widens the cushion outward around the outer perimeter to spread headset weight over a broader, more comfortable band.">
+                <label>Out Flare <span class="val" id="valFlareOut">1.50</span></label>
+                <input type="range" id="flareOut" min="0.0" max="4.0" step="0.25" value="1.5" />
+              </div>
+              <div class="field" data-tip="Controls how softly the inner and outer cushion edges roll away from your skin — larger values give a gentler, pillowy rim.">
+                <label>Edge Roll <span class="val" id="valEdgeRound">3.00</span></label>
+                <input type="range" id="edgeRound" min="1.5" max="4.0" step="0.25" value="3.0" />
+              </div>
+            </div>
+            <div class="field hidden" id="wrapCushionDepth" data-tip="Target thickness of the soft cast silicone cushion relative to the rigid carrier frame behind it.">
+              <label>Cushion Depth (2-Piece) <span class="val" id="valCushTarget">8.5 mm</span></label>
+              <input type="range" id="cushionTarget" min="5.0" max="14.0" step="0.5" value="8.5" />
+            </div>
+            <label data-tip="Automatically suppresses stray hair, bangs, or eyebrow outlier spikes along the top brow scan so they don't leave bumps or gaps." style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd8e6; cursor:pointer; margin-top:1px;">
+              <input type="checkbox" id="optHairlineGuard" checked style="accent-color:var(--accent);" />
+              <span>Hairline / Eyebrow Outlier Guard</span>
+            </label>
+          </div>
+
+          <!-- TAB B: FACE POSITION (Relocated from Step 2!) -->
+          <div class="live-tab-pane hidden" id="livePanePosition">
+            <div class="field" data-tip="Distance from your eyes to the Steam Frame lenses. Smaller = wider FOV; larger = more room for eyelashes, nose bridge, and prescription inserts.">
+              <label>Eye Relief (Pupil → Lenses) <span class="val" id="valEyeRelief">16.5 mm</span></label>
+              <input type="range" id="eyeRelief" min="6" max="25" step="0.5" value="16.5" />
+            </div>
+            <div class="field" data-tip="Tilts your face scan forward (+) or backward (−) relative to the lenses to balance forehead vs. cheek pressure and improve nose clearance.">
+              <label>Face Pitch (+ nods brow forward) <span class="val" id="valFacePitch">5.0°</span></label>
+              <input type="range" id="facePitch" min="-5" max="15" step="0.5" value="5" />
+            </div>
+            <div class="row-3">
+              <div class="field" data-tip="Slides your face scan left (+) or right (−) to center your nose bridge evenly between both lenses.">
+                <label>Shift X <span class="val" id="valShiftX">0.0</span></label>
+                <input type="range" id="shiftX" min="-10" max="10" step="0.5" value="0" />
+              </div>
+              <div class="field" data-tip="Slides your face scan up (+) or down (−) to align your eyes with the vertical optical sweet spot.">
+                <label>Shift Y <span class="val" id="valShiftY">0.0</span></label>
+                <input type="range" id="shiftY" min="-10" max="10" step="0.5" value="0" />
+              </div>
+              <div class="field" data-tip="Fine front/back offset on top of Eye Relief (+ moves face closer to lenses; − moves farther back).">
+                <label>Shift Z <span class="val" id="valShiftZ">0.0</span></label>
+                <input type="range" id="shiftZ" min="-8" max="8" step="0.5" value="0" />
+              </div>
+            </div>
+            <div class="row-2" style="margin-top:2px;">
+              <div class="pill-metric"><span>IPD</span><b id="liveStatIpd">—</b></div>
+              <div class="pill-metric"><span>Nose → Lens</span><b id="liveStatNose">—</b></div>
+            </div>
+            <div style="display:flex; justify-content:flex-end; margin-top:2px;">
+              <button type="button" class="btn btn-sm" id="btnResetPose">↺ Reset Face Position</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="audit-drawer hidden" id="auditDrawer">
+        <div class="audit-header" id="auditHeader">
+          <div class="status-badge" id="auditBadge">
+            <span class="dot pass"></span>
+            <span>Ready — Configure &amp; Generate to Run 3D Audit</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <button type="button" class="btn-autofix-all hidden" id="btnAutoFixAll">⚡ Auto-Fix All</button>
+            <span style="font-size:11px; color:var(--muted);" id="auditToggleLbl">▲ Details</span>
+          </div>
+        </div>
+        <div class="audit-body collapsed" id="auditBody">
+          <div id="conflictsList"></div>
+          <div id="checksList"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Cross-Section PNG Modal -->
+<div class="modal-backdrop" id="slicesModal">
+  <div class="modal-card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <b>2D Engineering Cross-Section Audit</b>
+      <button class="btn btn-sm" id="btnCloseModal">Close</button>
+    </div>
+    <img id="slicesImg" src="" alt="Cross sections" />
+  </div>
+</div>
+
+<!-- Unsaved Changes / Stale ZIP Reminder Modal -->
+<div class="modal-backdrop" id="staleZipModal">
+  <div class="modal-card" style="max-width:440px; width:92%; gap:12px;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <b style="color:#fde68a; font-size:14px;">⚠ Changes Made Since Last Generation</b>
+      <button class="btn btn-sm" id="btnCancelStaleZip">✕</button>
+    </div>
+    <div style="font-size:12.5px; color:#cbd5e1; line-height:1.5;">
+      You adjusted settings or tuned the cushion since the current ZIP was generated. Re-run generation first so your downloaded STLs and 3D audit include your latest changes.
+    </div>
+    <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;">
+      <button type="button" class="btn btn-sm" id="btnDownloadOldZip">Download Previous ZIP</button>
+      <button type="button" class="btn btn-success btn-sm" id="btnRegenAndDownload" style="padding:7px 13px; font-size:12px;">
+        ⚡ Regenerate &amp; Download ZIP
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Audit Conflicts Reminder Modal (Non-blocking — lets user export anyway or Auto-Fix!) -->
+<div class="modal-backdrop" id="conflictZipModal">
+  <div class="modal-card" style="max-width:450px; width:92%; gap:12px;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <b style="color:#fcd34d; font-size:14px;">⚠ 3D Audit Conflicts Detected</b>
+      <button class="btn btn-sm" id="btnCancelConflictZip">✕</button>
+    </div>
+    <div id="conflictZipSummary" style="font-size:12.5px; color:#d2dde9; line-height:1.5;">
+      This build currently has unresolved 3D audit conflicts or warnings. You can still export the ZIP as-is, or run Auto-Fix first.
+    </div>
+    <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:4px;">
+      <button type="button" class="btn btn-sm" id="btnDownloadWithConflicts">Download ZIP Anyway</button>
+      <button type="button" class="btn-autofix-all hidden" id="btnAutofixFromModal" style="padding:7px 13px; font-size:12px;">
+        ⚡ Auto-Fix All &amp; Rebuild
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- First-Visit Landing / Face-Scan Guide Modal -->
+<div class="modal-backdrop" id="welcomeModal">
+  <div class="modal-card welcome-card">
+    <div class="welcome-head">
+      <div>
+        <div class="welcome-title">Quick Start — Face Scan Guide</div>
+        <div class="welcome-sub">How to source a clean 3D face scan for a custom fit cushion</div>
+      </div>
+      <button type="button" class="btn btn-sm" id="btnCloseWelcome" aria-label="Close">✕</button>
+    </div>
+
+    <div class="welcome-intro">
+      Custom <b>1-Piece TPU</b> and <b>Custom 2-Piece</b> interfaces are shaped directly to 3D scans of your face <span style="color:var(--muted);">(Custom Spacer mode uses Valve's stock cushion and doesn't need a scan)</span>.
+    </div>
+
+    <div class="welcome-tiers">
+      <div class="welcome-tier best">
+        <div class="tier-head">
+          <span class="tier-tag best">Optimal</span>
+          <b>iPhone TrueDepth Scan (iPhone X+ / iPad Pro)</b>
+        </div>
+        <div class="tier-body">
+          Infrared depth scanning captures true millimeter-accurate face geometry right out of the box. Take 2–3 neutral-expression scans with apps like <b>Heges</b> or <b>EM3D</b> <span style="color:var(--muted);">(small one-time paid unlock to export)</span>, or <b>3D Scanner App</b> <span style="color:var(--muted);">(TrueDepth mode, free/freemium)</span>, and export as <code>.ply</code>, <code>.obj</code>, or <code>.glb</code>.
+        </div>
+      </div>
+
+      <div class="welcome-tier beta">
+        <div class="tier-head">
+          <span class="tier-tag beta">Beta</span>
+          <b>Android / Photogrammetry (Known IPD Calibration)</b>
+        </div>
+        <div class="tier-body">
+          You can also capture a 3D face mesh with a free-tier photogrammetry app (<b>KIRI Engine</b>, <b>RealityScan</b>, or <b>Polycam Photo Mode</b> — <code>.obj</code>, <code>.ply</code>, or <code>.glb</code>) in even lighting and enable <b>Android / Photogrammetry Scale (beta)</b> in Step 2.
+          <div class="welcome-ipd-callout">
+            ⚠ <b>Your Known IPD is very important:</b> photogrammetry scans do not contain real-world millimeter scale. Entering an accurate measured IPD (e.g. from an optometrist, ruler/mirror, or IPD app) and placing the L/R pupil dots accurately is essential so your final print comes out the correct scale!
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="font-size:11.5px; font-weight:700; color:var(--text); line-height:1.45;">
+      <strong style="font-weight:800; color:#ffffff;">Upload limits:</strong> up to <strong style="font-weight:800; color:#ffffff;">20 scans</strong> (<strong style="font-weight:800; color:#ffffff;">150 MB</strong> per file, <strong style="font-weight:800; color:#ffffff;">500 MB</strong> total) in <code>.ply</code>, <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, or <code>.gltf</code> — compressed 1-by-1 locally in your browser.
+    </div>
+
+    <div class="welcome-foot">
+      <label class="welcome-skip">
+        <input type="checkbox" id="chkSkipWelcome" />
+        <span>Don't show this again</span>
+      </label>
+      <button type="button" class="btn btn-primary" id="btnStartStudio" style="padding:8px 16px; font-size:12.5px;">
+        Got it — Let's Build →
+      </button>
+    </div>
+  </div>
+</div>
+
+<div class="ui-tooltip" id="uiTooltip" role="tooltip"></div>
+<script type="module" src="./static/app.js"></script>
+</body>
+</html>

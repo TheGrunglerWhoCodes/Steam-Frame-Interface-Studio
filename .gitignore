@@ -1,0 +1,6 @@
+_site/
+__pycache__/
+*.py[cod]
+.venv/
+outputs/
+.DS_Store
