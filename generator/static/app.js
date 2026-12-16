@@ -1554,7 +1554,7 @@ $("btnAutofixFromModal").addEventListener("click", () => {
 function applyConfigToUI(cfg) {
   if (cfg.mode) applyModeUI(cfg.mode, false);
   const anyAmb = !!(cfg.enable_led_cradles || cfg.enable_wire_routing || cfg.enable_pod_mount);
-  if (cfg.enable_led_cradles != null || cfg.enable_wire_routing != null || cfg.enable_pod_mount != null) {
+  if (!$("optEnableAmbilight").disabled && (cfg.enable_led_cradles != null || cfg.enable_wire_routing != null || cfg.enable_pod_mount != null)) {
     $("optEnableAmbilight").checked = anyAmb;
     if (cfg.enable_led_cradles != null) $("optLedCradles").checked = cfg.enable_led_cradles;
     if (cfg.enable_wire_routing != null) $("optWireRouting").checked = cfg.enable_wire_routing;
