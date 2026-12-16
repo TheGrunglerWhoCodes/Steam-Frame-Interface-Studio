@@ -132,8 +132,11 @@ def build_static_site(out_dir: Path) -> dict:
 
     # 7. Bundle pure-Python `trimesh` package into a single compressed zip (~580 KB)
     #    so Pyodide never depends on micropip or PyPI at runtime!
-    import trimesh as _trimesh_mod
-    tm_root = Path(_trimesh_mod.__file__).resolve().parent
+    import importlib.util as _importlib_util
+    _tm_spec = _importlib_util.find_spec("trimesh")
+    if _tm_spec is None or not _tm_spec.submodule_search_locations:
+        raise RuntimeError("Pure-Python 'trimesh' package must be installed to bundle trimesh_pkg.zip")
+    tm_root = Path(next(iter(_tm_spec.submodule_search_locations))).resolve()
     tm_zip = out_dir / "assets" / "trimesh_pkg.zip"
     tm_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(tm_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
