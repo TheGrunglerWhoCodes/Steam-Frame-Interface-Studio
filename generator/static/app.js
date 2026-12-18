@@ -2335,6 +2335,20 @@ if ($("layersHeader") && $("layersPanel")) {
     $("layersPanel").classList.add("mobile-collapsed");
   }
 }
+function syncExportActionsPlacement() {
+  const exp = $("exportActions");
+  const topBar = document.querySelector(".top-bar");
+  const bottomStack = document.querySelector(".bottom-left-stack");
+  if (!exp || !topBar || !bottomStack) return;
+  if (isMobileViewport()) {
+    if (exp.parentElement !== bottomStack) bottomStack.appendChild(exp);
+  } else {
+    if (exp.parentElement !== topBar) topBar.appendChild(exp);
+  }
+}
+
+syncExportActionsPlacement();
+
 window.addEventListener("resize", () => {
   const nowMobile = isMobileViewport();
   if ($("layersPanel")) {
@@ -2346,6 +2360,7 @@ window.addEventListener("resize", () => {
     }
   }
   wasMobileViewport = nowMobile;
+  syncExportActionsPlacement();
   viewer.requestRender();
 });
 
