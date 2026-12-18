@@ -83,7 +83,7 @@ class Manifold:
             self._m = _helper().emptyManifold()
             return
         if isinstance(mesh, Manifold):
-            self._m = mesh._m
+            self._m = _helper().copyManifold(mesh._m)
             return
         vp = np.ascontiguousarray(mesh.vert_properties[:, :3], dtype=np.float32).ravel()
         tv = np.ascontiguousarray(mesh.tri_verts[:, :3], dtype=np.uint32).ravel()
@@ -215,8 +215,8 @@ class Manifold:
 
     def to_mesh64(self) -> Mesh:
         data = _helper().toMeshArrays(self._m)
-        vp = np.array(data.vertProperties.to_py() if hasattr(data.vertProperties, "to_py") else data.vertProperties, dtype=np.float32)
-        tv = np.array(data.triVerts.to_py() if hasattr(data.triVerts, "to_py") else data.triVerts, dtype=np.uint32)
+        vp = np.asarray(data.vertProperties.to_py() if hasattr(data.vertProperties, "to_py") else data.vertProperties, dtype=np.float32)
+        tv = np.asarray(data.triVerts.to_py() if hasattr(data.triVerts, "to_py") else data.triVerts, dtype=np.uint32)
         num_prop = int(data.numProp)
         vp = vp.reshape(-1, num_prop)[:, :3]
         tv = tv.reshape(-1, 3)

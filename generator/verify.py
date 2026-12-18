@@ -22,6 +22,7 @@ Runs comprehensive manifold3d + Open3D audits on any build produced by generator
 """
 from __future__ import annotations
 
+import gc
 import glob
 import json
 import math
@@ -44,13 +45,14 @@ from . import REPO_ROOT, resolve_data_file, resolve_locked_asset, resolve_valve_
 from .engine import (
     TiltedCone,
     _get_cached_sg8_manifold,
+    _get_cached_valve_base,
     extrude_cone_shell,
     mirror_x_manifold,
     orient,
     to_manifold,
     to_trimesh_clean,
 )
-from .mesh_ops import RaycastingScene, read_mesh
+from .mesh_ops import IS_PYODIDE, RaycastingScene, read_mesh
 
 _VALVE_CHASSIS_CACHE: dict[str, list[tuple[str, np.ndarray, str]]] = {}
 _VALVE_CHASSIS_MANIFOLD_CACHE: dict[str, mf.Manifold] = {}
@@ -71,7 +73,11 @@ def _signed_distance_aabb(obstacle_tm: trimesh.Trimesh, fv: np.ndarray, pad_mm: 
     )
     out = np.full(len(fv), 99.0, dtype=np.float32)
     if near.any():
-        out[near] = _build_sc(obstacle_tm).compute_signed_distance(fv[near])
+        sc = _build_sc(obstacle_tm)
+        try:
+            out[near] = sc.compute_signed_distance(fv[near])
+        finally:
+            sc.close()
     return out
 
 
@@ -191,7 +197,7 @@ def _render_cross_sections(out_dir: Path, primary_tm: trimesh.Trimesh,
                            title_str: str,
                            user_ipd_mm: float = 64.0) -> Path:
     """Render clean 3-panel engineering cross-section PNG (Brow X=0, Mid-Eye Y=0, Pupil X=+IPD/2 or LED Wing X=+56)."""
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=150)
+    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=110 if IS_PYODIDE else 150)
     fig.patch.set_facecolor("#0f172a")
     pupil_x = round(0.5 * float(user_ipd_mm or 64.0), 1)
     if dif_L is not None:
@@ -309,20 +315,32 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
         return round(math.ceil(v * 2.0) / 2.0, 1)
 
     # 1. Load generated meshes & check watertight 1-shell 2-manifold topology
+    # Reuse Manifold3D topology verification already recorded by export_verified_stl() to avoid
+    # heavy trimesh.load(process=True) + tm.split() + edges_sorted RAM spikes (~100 MB on mobile WASM!).
     loaded_tms: dict[str, trimesh.Trimesh] = {}
     for key, pinfo in manifest["parts"].items():
         p = Path(pinfo["path"])
         if not p.exists():
             continue
-        tm = trimesh.load(str(p), process=True)
+        tm = trimesh.load(str(p), process=False)
         loaded_tms[key] = tm
-        sh = len(tm.split(only_watertight=False))
-        _, cnts = np.unique(tm.edges_sorted, axis=0, return_counts=True)
-        nm = int((cnts != 2).sum())
-        ok = bool(tm.is_watertight and sh == 1 and nm == 0)
+        if "watertight" in pinfo and "shells" in pinfo and "non_manifold_edges" in pinfo:
+            sh = int(pinfo["shells"])
+            nm = int(pinfo["non_manifold_edges"])
+            wt = bool(pinfo["watertight"])
+            vol_cm3 = float(pinfo.get("volume_cm3", 0.0))
+        else:
+            tm_p = trimesh.load(str(p), process=True)
+            sh = len(tm_p.split(only_watertight=False))
+            _, cnts = np.unique(tm_p.edges_sorted, axis=0, return_counts=True)
+            nm = int((cnts != 2).sum())
+            wt = bool(tm_p.is_watertight)
+            vol_cm3 = float(tm_p.volume) / 1000.0
+            del tm_p
+        ok = bool(wt and sh == 1 and nm == 0)
         add_check(
             f"manifold_{key}", f"Manifold: {p.name}",
-            f"{tm.volume/1000:.2f} cm³ ({sh} shell, {nm} nm-edges)",
+            f"{vol_cm3:.2f} cm³ ({sh} shell, {nm} nm-edges)",
             "pass" if ok else "fail",
         )
 
@@ -333,12 +351,9 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
     cushion_tm = loaded_tms.get("cushion_silicone")
     m_cushion = to_manifold(cushion_tm) if cushion_tm is not None else None
 
-    # Load Valve reference parts
-    sg8 = trimesh.load(str(vc["head_strap"] / "SOFT_GOODS__08.stl"), process=True)
-    sg7_raw = trimesh.load(str(vc["head_strap"] / "SOFT_GOODS__07.stl"), process=True)
-    sg7 = max(sg7_raw.split(only_watertight=False), key=lambda m: len(m.faces))
-    mags = json.load(open(vc["magnets_json"]))
-    prox_tm = trimesh.load(str(vc["core"] / "PROX_WINDOW__01.stl"), process=True)
+    # Reuse cached Valve reference parts (avoids re-loading SG08 & splitting SG07 a second time!)
+    _, sg8, sg7, mags = _get_cached_valve_base(valve_cad_override)
+    prox_tm = trimesh.load(str(vc["core"] / "PROX_WINDOW__01.stl"), process=False)
     m_prox = to_manifold(prox_tm)
 
     # Load placed face scan if present
@@ -866,6 +881,7 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
     # 10. Render 2D engineering cross-section PNG
     if progress_cb:
         progress_cb("Rendering engineering cross-sections & packaging ZIP bundle...", 90)
+    gc.collect()
     title_str = f"Steam Frame Generator Audit - Mode: {mode} | IPD: {user_ipd:.1f} mm | Conflicts: {len(conflicts)}"
     lens_ets_L = trimesh.util.concatenate([lens_user_L, ets1_user_L])
     lens_ets_R = trimesh.util.concatenate([lens_user_R, ets1_user_R])

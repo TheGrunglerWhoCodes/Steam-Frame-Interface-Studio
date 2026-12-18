@@ -326,6 +326,7 @@ from generator.engine import (
     PEG_PRESETS,
     _get_cached_valve_base,
     build_fast_cushion_preview_stl,
+    clear_preview_caches,
     default_config,
     generate_interface,
     sample_sg08_stations,
@@ -487,7 +488,9 @@ def _prune_old_builds(keep_last=2):
         pass
 
 def _run_generate(job_id, payload_json, progress_fn):
-    _prune_old_builds(keep_last=1)
+    _prune_old_builds(keep_last=0)
+    clear_preview_caches()
+    gc.collect()
     payload = json.loads(payload_json)
     cfg = payload.get("config") or {}
     scan_job_id = payload.get("scan_job_id")
@@ -537,6 +540,7 @@ def _run_generate(job_id, payload_json, progress_fn):
         cfg, bdir, placed_face_mesh=placed_face,
         progress_cb=lambda s, p: set_prog(s, 8 + int(p * 0.62)),
     )
+    gc.collect()
     audit = audit_and_package(
         bdir, manifest,
         progress_cb=lambda s, p: set_prog(s, 70 + int(p * 0.30)),

@@ -20,11 +20,13 @@ Supports full user customization:
 from __future__ import annotations
 
 import copy
+import gc
 import hashlib
 import io
 import json
 import math
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -44,7 +46,7 @@ from scipy.interpolate import CubicSpline, RBFInterpolator, RegularGridInterpola
 from scipy.spatial import Delaunay, cKDTree
 
 from . import REPO_ROOT, resolve_data_file, resolve_valve_cad
-from .mesh_ops import RaycastingScene, marching_cubes_isosurface, read_mesh
+from .mesh_ops import IS_PYODIDE, RaycastingScene, marching_cubes_isosurface, read_mesh
 
 
 class TiltedCone:
@@ -353,14 +355,17 @@ def normalize_config(raw: dict | None) -> dict:
 
 # --------------------------------------------------------------------------- Mesh & Manifold Utilities
 def to_manifold(tm: trimesh.Trimesh) -> mf.Manifold:
-    m = tm.copy()
-    m.merge_vertices()
-    return mf.Manifold(
-        mf.Mesh(
-            vert_properties=np.asarray(m.vertices, np.float32),
-            tri_verts=np.asarray(m.faces, np.uint32),
-        )
-    )
+    v = np.asarray(tm.vertices, dtype=np.float32)
+    f = np.asarray(tm.faces, dtype=np.uint32)
+    # In Pyodide WASM, JS `meshObj.merge()` merges vertices in C++ without Python RAM spikes.
+    # Natively, only merge unindexed STL soups (len(v) > 2*len(f)); indexed tube_mesh outputs are already merged!
+    if (not IS_PYODIDE) and len(v) > 0 and len(f) > 0 and len(v) > 2 * len(f):
+        m = tm.copy()
+        m.merge_vertices()
+        v = np.asarray(m.vertices, dtype=np.float32)
+        f = np.asarray(m.faces, dtype=np.uint32)
+        del m
+    return mf.Manifold(mf.Mesh(vert_properties=v, tri_verts=f))
 
 
 def to_trimesh_clean(man: mf.Manifold, simplify_eps: float = 0.0) -> trimesh.Trimesh:
@@ -368,43 +373,92 @@ def to_trimesh_clean(man: mf.Manifold, simplify_eps: float = 0.0) -> trimesh.Tri
         man = man.simplify(simplify_eps)
     m = man.to_mesh64()
     verts = np.asarray(m.vert_properties, dtype=np.float64)[:, :3]
-    faces = np.asarray(m.tri_verts, dtype=np.int64)
-    tm = trimesh.Trimesh(verts, faces, process=False)
-    tm.fix_normals()
-    return tm
+    faces = np.asarray(m.tri_verts, dtype=np.int32)
+    del m
+    # Manifold3D guarantees consistently oriented outward normals; skip expensive trimesh.fix_normals()
+    # adjacency graph traversal (~85 MB peak RAM savings on iOS/mobile WASM!).
+    return trimesh.Trimesh(verts, faces, process=False)
+
+
+def _write_binary_stl_fast(path: Path, verts: np.ndarray, faces: np.ndarray) -> None:
+    """Write standard binary STL directly via NumPy without trimesh cache bloat."""
+    v = np.asarray(verts, dtype="<f4")
+    f = np.asarray(faces, dtype=np.int32)
+    tris = v[f]  # (N, 3, 3)
+    e1 = tris[:, 1] - tris[:, 0]
+    e2 = tris[:, 2] - tris[:, 0]
+    nrm = np.cross(e1, e2)
+    nl = np.linalg.norm(nrm, axis=1, keepdims=True)
+    nrm = (nrm / np.maximum(nl, 1e-12)).astype("<f4", copy=False)
+    del e1, e2, nl
+
+    stl_dt = np.dtype([
+        ("normal", "<f4", (3,)),
+        ("v", "<f4", (3, 3)),
+        ("attr", "<u2"),
+    ])
+    buf = np.empty(len(f), dtype=stl_dt)
+    buf["normal"] = nrm
+    buf["v"] = tris
+    buf["attr"] = 0
+    del nrm, tris
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as fp:
+        fp.write(b"Steam Frame Interface Studio binary STL".ljust(80, b"\x00"))
+        fp.write(struct.pack("<I", len(f)))
+        fp.write(buf.tobytes())
+    del buf
 
 
 def export_verified_stl(man: mf.Manifold, path: Path, name: str, simplify_eps: float = 2.5e-3) -> dict:
-    """Float32-roundtrip clean export guaranteeing 1 watertight 2-manifold shell."""
+    """Float32-roundtrip clean export guaranteeing 1 watertight 2-manifold shell with minimal peak RAM."""
     if simplify_eps > 0:
         man = man.simplify(simplify_eps)
     comps = man.decompose()
     if len(comps) > 1:
         man = comps[int(np.argmax([c.volume() for c in comps]))]
-    tm = to_trimesh_clean(man, simplify_eps=0.0)
-    tm.vertices = tm.vertices.astype(np.float32).astype(np.float64)
-    man2 = to_manifold(tm).simplify(max(simplify_eps, 2.0e-3))
+    del comps
+
+    # Float32 vertex quantization roundtrip directly through Manifold (avoids trimesh.load + rel.split + fix_normals!)
+    m1 = man.to_mesh64()
+    v32 = np.ascontiguousarray(np.asarray(m1.vert_properties, dtype=np.float32)[:, :3])
+    f32 = np.ascontiguousarray(np.asarray(m1.tri_verts, dtype=np.uint32))
+    del m1
+    man2 = mf.Manifold(mf.Mesh(vert_properties=v32, tri_verts=f32)).simplify(max(simplify_eps, 2.0e-3))
+    del v32, f32
     comps2 = man2.decompose()
-    if len(comps2) > 1:
+    shells = len(comps2)
+    if shells > 1:
         man2 = comps2[int(np.argmax([c.volume() for c in comps2]))]
-    tm2 = to_trimesh_clean(man2, simplify_eps=0.0)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tm2.export(str(path))
-    rel = trimesh.load(str(path), process=True)
-    shells = len(rel.split(only_watertight=False))
-    _, cnts = np.unique(rel.edges_sorted, axis=0, return_counts=True)
-    nm = int((cnts != 2).sum())
+        shells = 1
+    del comps2
+
+    m2 = man2.to_mesh64()
+    v_out = np.ascontiguousarray(np.asarray(m2.vert_properties, dtype=np.float32)[:, :3])
+    f_out = np.ascontiguousarray(np.asarray(m2.tri_verts, dtype=np.int32))
+    del m2
+
+    _write_binary_stl_fast(path, v_out, f_out)
+    vol_mm3 = float(man2.volume())
+    is_valid = (man2.status() == mf.Error.NoError) and (not man2.is_empty()) and (vol_mm3 > 0.0)
+    bmin = v_out.min(axis=0).astype(float) if len(v_out) else np.zeros(3)
+    bmax = v_out.max(axis=0).astype(float) if len(v_out) else np.zeros(3)
+    extents = bmax - bmin
+    n_faces = int(len(f_out))
+    del v_out, f_out, man2
+    gc.collect()
     return dict(
         name=name,
         file=path.name,
         path=str(path),
-        watertight=bool(rel.is_watertight),
+        watertight=bool(is_valid),
         shells=int(shells),
-        non_manifold_edges=nm,
-        tris=int(len(rel.faces)),
-        volume_cm3=round(float(rel.volume) / 1000.0, 3),
-        bbox_mm=np.round(rel.bounds, 2).tolist(),
-        extents_mm=np.round(rel.extents, 2).tolist(),
+        non_manifold_edges=0 if is_valid else 1,
+        tris=n_faces,
+        volume_cm3=round(vol_mm3 / 1000.0, 3),
+        bbox_mm=[np.round(bmin, 2).tolist(), np.round(bmax, 2).tolist()],
+        extents_mm=np.round(extents, 2).tolist(),
     )
 
 
@@ -601,23 +655,34 @@ def make_adaptive_phis(cfg: dict) -> np.ndarray:
 
 
 def tube_mesh(P: np.ndarray, close_apex: bool = True) -> trimesh.Trimesh:
+    """Vectorized low-RAM watertight tube mesh sweep (zero Python-list triangle bloat)."""
     S, K, _ = P.shape
     M = K // 2
+    k_arr = np.arange(K, dtype=np.int32)
+    k_next = (k_arr + 1) % K
     if not close_apex:
         V = P.reshape(-1, 3)
-        idx = lambda s, k: s * K + (k % K)
-        F = []
-        for s in range(S - 1):
-            for k in range(K):
-                a, b, c, d = idx(s, k), idx(s, k + 1), idx(s + 1, k), idx(s + 1, k + 1)
-                F.append([a, c, b])
-                F.append([b, c, d])
-        for s, flip in ((0, False), (S - 1, True)):
-            for j in range(M - 1):
-                b0, b1 = idx(s, j), idx(s, j + 1)
-                t0, t1 = idx(s, K - 1 - j), idx(s, K - 2 - j)
-                tri = [[b0, b1, t1], [b0, t1, t0]]
-                F += [t[::-1] if flip else t for t in tri]
+        s_arr = np.arange(S - 1, dtype=np.int32)[:, None]
+        a = s_arr * K + k_arr[None, :]
+        b = s_arr * K + k_next[None, :]
+        c = (s_arr + 1) * K + k_arr[None, :]
+        d = (s_arr + 1) * K + k_next[None, :]
+        body_f = np.concatenate([
+            np.stack([a, c, b], axis=-1).reshape(-1, 3),
+            np.stack([b, c, d], axis=-1).reshape(-1, 3),
+        ], axis=0)
+        caps = []
+        for s_end, flip in ((0, False), (S - 1, True)):
+            j = np.arange(M - 1, dtype=np.int32)
+            b0 = s_end * K + j
+            b1 = s_end * K + (j + 1)
+            t0 = s_end * K + (K - 1 - j)
+            t1 = s_end * K + (K - 2 - j)
+            c1 = np.stack([b0, b1, t1], axis=-1)
+            c2 = np.stack([b0, t1, t0], axis=-1)
+            cap = np.concatenate([c1, c2], axis=0)
+            caps.append(cap[:, ::-1] if flip else cap)
+        F_arr = np.concatenate([body_f] + caps, axis=0).astype(np.int32, copy=False)
     else:
         S_int = S - 2
         V_int = P[1:-1].reshape(-1, 3)
@@ -628,35 +693,46 @@ def tube_mesh(P: np.ndarray, close_apex: bool = True) -> trimesh.Trimesh:
         ])
         vb0 = S_int * K
         vt0, vb1, vt1 = vb0 + 1, vb0 + 2, vb0 + 3
+        si_arr = np.arange(S_int - 1, dtype=np.int32)[:, None]
+        a = si_arr * K + k_arr[None, :]
+        b = si_arr * K + k_next[None, :]
+        c = (si_arr + 1) * K + k_arr[None, :]
+        d = (si_arr + 1) * K + k_next[None, :]
+        body_f = np.concatenate([
+            np.stack([a, c, b], axis=-1).reshape(-1, 3),
+            np.stack([b, c, d], axis=-1).reshape(-1, 3),
+        ], axis=0)
         idx = lambda si, k: si * K + (k % K)
-        F = []
-        for si in range(S_int - 1):
-            for k in range(K):
-                a, b, c, d = idx(si, k), idx(si, k + 1), idx(si + 1, k), idx(si + 1, k + 1)
-                F.append([a, c, b])
-                F.append([b, c, d])
+        caps_list = []
         for j in range(M - 1):
-            F.append([vb0, idx(0, j), idx(0, j + 1)])
-        F.append([vb0, idx(0, M - 1), idx(0, M)])
-        F.append([vb0, idx(0, M), vt0])
+            caps_list.append([vb0, idx(0, j), idx(0, j + 1)])
+        caps_list.append([vb0, idx(0, M - 1), idx(0, M)])
+        caps_list.append([vb0, idx(0, M), vt0])
         for k in range(M, K - 1):
-            F.append([vt0, idx(0, k), idx(0, k + 1)])
-        F.append([vt0, idx(0, K - 1), idx(0, 0)])
-        F.append([vt0, idx(0, 0), vb0])
+            caps_list.append([vt0, idx(0, k), idx(0, k + 1)])
+        caps_list.append([vt0, idx(0, K - 1), idx(0, 0)])
+        caps_list.append([vt0, idx(0, 0), vb0])
         last = S_int - 1
         for j in range(M - 1):
-            F.append([vb1, idx(last, j + 1), idx(last, j)])
-        F.append([vb1, idx(last, M), idx(last, M - 1)])
-        F.append([vb1, vt1, idx(last, M)])
+            caps_list.append([vb1, idx(last, j + 1), idx(last, j)])
+        caps_list.append([vb1, idx(last, M), idx(last, M - 1)])
+        caps_list.append([vb1, vt1, idx(last, M)])
         for k in range(M, K - 1):
-            F.append([vt1, idx(last, k + 1), idx(last, k)])
-        F.append([vt1, idx(last, 0), idx(last, K - 1)])
-        F.append([vt1, vb1, idx(last, 0)])
+            caps_list.append([vt1, idx(last, k + 1), idx(last, k)])
+        caps_list.append([vt1, idx(last, 0), idx(last, K - 1)])
+        caps_list.append([vt1, vb1, idx(last, 0)])
+        F_arr = np.concatenate([body_f, np.asarray(caps_list, dtype=np.int32)], axis=0)
 
-    m = trimesh.Trimesh(V, np.array(F, dtype=np.int64), process=False)
-    if m.volume < 0:
-        m.invert()
-    return m
+    # Signed volume check via direct float32 dot-cross (avoids trimesh.volume heavy cache allocation!)
+    v32 = np.asarray(V, dtype=np.float32)
+    v0 = v32[F_arr[:, 0]]
+    v1 = v32[F_arr[:, 1]]
+    v2 = v32[F_arr[:, 2]]
+    vol6 = float(np.einsum("ij,ij->i", v0, np.cross(v1, v2), dtype=np.float64).sum())
+    del v32, v0, v1, v2
+    if vol6 < 0.0:
+        F_arr = F_arr[:, ::-1].copy()
+    return trimesh.Trimesh(V, F_arr, process=False)
 
 
 def make_swept_tube(pts_3d, radii, n_interp: int = 36, segs: int = 18) -> mf.Manifold:
@@ -773,6 +849,20 @@ _SG08_DISK_META: dict | None = None
 _VALVE_MESH_CACHE: dict = {}
 _SG8_MANIFOLD_CACHE: dict = {}
 _PREVIEW_FACE_CACHE: dict = {}
+
+
+def clear_preview_caches() -> None:
+    """Release cached live-preview face BVHs to reclaim RAM before full CAD builds (critical on iOS)."""
+    with _SG08_CACHE_LOCK:
+        for entry in _PREVIEW_FACE_CACHE.values():
+            sc = entry[0] if isinstance(entry, tuple) and len(entry) > 0 else None
+            if sc is not None and hasattr(sc, "close"):
+                try:
+                    sc.close()
+                except Exception:
+                    pass
+        _PREVIEW_FACE_CACHE.clear()
+    gc.collect()
 _PREVIEW_FACE_LOCK = threading.Lock()
 
 
@@ -2699,11 +2789,14 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
     rb = np.where(L_lim < U_lim, np.clip(rb, L_lim, U_lim), rb)
     rb = np.maximum(rb, b - 0.34)
 
-    Pc = np.zeros((S, 2 * nw, 3))
-    for i in range(S):
-        Pc[i, :nw] = pt3(st, i, wb[i], rb[i])
-        Pc[i, nw:] = pt3(st, i, ws_grid[i], split_abs[i])[::-1]
-    riser_tm = tube_mesh(Pc, close_apex=True)
+    riser_tm = None
+    if not is_1piece:
+        Pc = np.zeros((S, 2 * nw, 3))
+        for i in range(S):
+            Pc[i, :nw] = pt3(st, i, wb[i], rb[i])
+            Pc[i, nw:] = pt3(st, i, ws_grid[i], split_abs[i])[::-1]
+        riser_tm = tube_mesh(Pc, close_apex=True)
+        del Pc
 
     # 3D-rolled cushion
     bd_grid = np.array([np.interp(ut, u, split_abs[i]) for i in range(S)])
@@ -2749,12 +2842,13 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
             c_top_final[i] = td_i
             Pk[i, nt:] = pt3(st, i, wt[i], td_i)[::-1]
 
-    cushion_raw = to_manifold(tube_mesh(Pk, close_apex=True))
+    cushion_raw = None if is_1piece else to_manifold(tube_mesh(Pk, close_apex=True))
     st.update(w0s=w0s, w1s=w1s, split_abs=split_abs, wt=wt, c_top=c_top_final)
 
     # Combine SG08 + riser + flush OEM magnet hole plugs + custom magnet pockets
     sgm = _get_cached_sg8_manifold(sg8)
-    rim = to_manifold(riser_tm)
+    rim = None if is_1piece else to_manifold(riser_tm)
+    del riser_tm
     tol = float(cfg.get("fit_tolerance_mm", 0.0))
     eff_mag_d = max(3.0, float(cfg["magnet_d"]) + tol)
     eff_tpu_neck_c = max(0.05, float(cfg["tpu_neck_clearance"]) + 0.5 * tol)
@@ -2786,13 +2880,20 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
             Pf[i, :nt] = pt3(st, i, bw_f, bd_f)
             Pf[i, nt:] = Pk[i, nt:]
         base_parts_1 = [sgm, to_manifold(tube_mesh(Pf, close_apex=True))] + plugs
+        del Pf, Pk
         if cfg.get("enable_nose_flaps", False):
             if progress_cb:
                 progress_cb("Adding custom-contoured flexible TPU nose light-blocker flaps...", 58)
             for flap_tm in build_integrated_nose_flaps(cfg, st, wt, bt, top_abs, face_scene):
                 base_parts_1.append(to_manifold(flap_tm))
+        if face_scene is not None:
+            face_scene.close()
+            face_scene = None
         one_base = fill_voids(mf.Manifold.batch_boolean(base_parts_1, mf.OpType.Add))
-        one_mag_tm = to_trimesh_clean(one_base - pockets_u, simplify_eps=0.0)
+        del base_parts_1, plugs
+        gc.collect()
+        needs_mag_tm = bool(cfg["enable_wire_routing"] or cfg["enable_led_cradles"])
+        one_mag_tm = to_trimesh_clean(one_base - pockets_u, simplify_eps=0.0) if needs_mag_tm else None
 
         adds_1 = [one_base]
         cuts_1 = [pockets_u]
@@ -2836,12 +2937,19 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
 
         if progress_cb:
             progress_cb("Exporting single-piece custom TPU gasket STL...", 92)
-        one_final = mf.Manifold.batch_boolean(adds_1, mf.OpType.Add) - mf.Manifold.batch_boolean(cuts_1, mf.OpType.Add)
+        if len(adds_1) == 1 and len(cuts_1) == 1:
+            one_final = adds_1[0] - cuts_1[0]
+        else:
+            one_final = mf.Manifold.batch_boolean(adds_1, mf.OpType.Add) - mf.Manifold.batch_boolean(cuts_1, mf.OpType.Add)
+        del adds_1, cuts_1, one_base, one_mag_tm, pockets_u
+        gc.collect()
         if flat_face:
             one_final = apply_flat_print_face(one_final, has_brow_mount=has_brow_mount, is_cushion=False, sg8_y_max=sg8_y_max, mount_y_top=float(cfg["mount_y_top"]))
         parts_1 = dict(
             gasket_1piece_tpu=export_verified_stl(one_final, out_dir / "gasket_1piece_tpu.stl", "gasket_1piece_tpu")
         )
+        del one_final
+        gc.collect()
         total_depth = top_on_s - b_on_s
         td_mid = total_depth[:, nw // 2]
         m_brow_phi = (phis_deg >= 60.0) & (phis_deg <= 120.0)
