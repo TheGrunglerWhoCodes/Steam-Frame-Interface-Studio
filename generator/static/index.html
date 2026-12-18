@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
   <title>Steam Frame Interface Studio - Custom &amp; Generic Generator</title>
@@ -60,9 +60,15 @@
         </svg>
       </div>
 
-      <!-- Active print gantry: glowing extrusion seam + sweeping nozzle head -->
+      <!-- Hot molten active-layer highlight clipped strictly to the printed logo walls (zero line across gaps!) -->
+      <div class="boot-printer-hot" id="bootPrintHot">
+        <svg class="boot-printer-svg" viewBox="0 0 160 112" xmlns="http://www.w3.org/2000/svg">
+          <use href="#sfLogoPath" fill="#a7ffeb" />
+        </svg>
+      </div>
+
+      <!-- Active print gantry: sweeping nozzle head only (no beam across empty gaps) -->
       <div class="boot-printer-gantry" id="bootPrintGantry">
-        <div class="boot-gantry-beam"></div>
         <div class="boot-nozzle-track">
           <div class="boot-nozzle">
             <div class="boot-nozzle-block"></div>
@@ -82,7 +88,20 @@
   </div>
 </div>
 
-<div class="layout">
+<div class="layout" id="appLayout" data-mobile-view="split">
+  <!-- MOBILE TOP SWITCHER BAR (hidden on desktop > 900px) -->
+  <header class="mobile-bar" id="mobileViewBar">
+    <div class="mobile-bar-title">Steam Frame Studio</div>
+    <div class="mobile-bar-actions">
+      <button type="button" class="mobile-guide-btn" id="btnMobileGuide" title="Face Scan Guide" aria-label="Face Scan Guide">ℹ</button>
+      <div class="mobile-view-seg" role="tablist" aria-label="Mobile view mode">
+        <button type="button" class="mobile-view-btn active" data-mobile-mode="split">Split</button>
+        <button type="button" class="mobile-view-btn" data-mobile-mode="setup">Setup</button>
+        <button type="button" class="mobile-view-btn" data-mobile-mode="viewer">3D</button>
+      </div>
+    </div>
+  </header>
+
   <!-- LEFT CONTROL SIDEBAR -->
   <aside class="sidebar">
     <div class="brand">
@@ -136,8 +155,8 @@
             <span style="font-size:11px; color:var(--muted);">Need help capturing a scan?</span>
             <button type="button" class="btn btn-sm" id="btnOpenScanGuide">ℹ Scan Guide</button>
           </div>
-          <div class="dropzone" id="dropzone">
-            <div>Drop 1 or more face scans, or <b>click to browse</b></div>
+          <label class="dropzone" id="dropzone" for="scanFileInput">
+            <div>Drop 1 or more face scans, or <b>tap / click to browse</b></div>
             <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">
               Accepted filetypes: <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b>
             </div>
@@ -145,8 +164,8 @@
               Max upload: <b>up to 20 scans</b> (<b>500 MB</b> total, <b>150 MB</b>/file • auto-compressed 1-by-1)
             </div>
             <div class="file-list" id="scanFileList">No scans selected</div>
-            <input type="file" id="scanFileInput" multiple accept=".ply,.obj,.stl,.glb,.gltf" class="hidden" />
-          </div>
+          </label>
+          <input type="file" id="scanFileInput" multiple class="sr-only-input" />
 
           <!-- Scan Source Mode: Android / Photogrammetry Scale (changes Step 3 options) -->
           <div class="photogrammetry-box" style="margin-top:8px;">
@@ -618,8 +637,11 @@
     <div class="toast" id="toast"></div>
 
     <!-- Floating Layer Toggles -->
-    <div class="layers-panel">
-      <h3>3D Scene Layers</h3>
+    <div class="layers-panel" id="layersPanel">
+      <div class="layers-head" id="layersHeader">
+        <h3>3D Scene Layers</h3>
+        <span class="layers-chev" id="layersChev">▾</span>
+      </div>
       <div id="layerList">
         <div style="color:var(--muted); font-size:11px;">Loading Valve reference geometry...</div>
       </div>
@@ -933,6 +955,13 @@
         Got it, Let's Build →
       </button>
     </div>
+  </div>
+</div>
+
+<div class="global-drop-overlay" id="globalDropOverlay" aria-hidden="true">
+  <div class="global-drop-box">
+    <div class="global-drop-title">Drop Face Scan(s) Anywhere</div>
+    <div class="global-drop-sub">Supports <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b> (up to 20 scans)</div>
   </div>
 </div>
 

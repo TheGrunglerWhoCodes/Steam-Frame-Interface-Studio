@@ -662,6 +662,16 @@ export class CADViewer3D {
     this._dirty = true;
   }
 
+  _portraitZoomFactor() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(rect.width || this.canvas.clientWidth || 1, 1);
+    const h = Math.max(rect.height || this.canvas.clientHeight || 1, 1);
+    const aspect = w / h;
+    // Perspective uses a fixed vertical FOV, so narrow portrait viewports (aspect < 1)
+    // pull the camera back proportionally so the full headset & face fit cleanly on screen.
+    return aspect < 1.0 ? Math.min(2.05, 1.08 / Math.max(aspect, 0.48)) : 1.0;
+  }
+
   setCameraPreset(preset) {
     const presets = {
       iso:   { yaw: 0.58, pitch: 0.24, dist: 230, target: [0, 8, -8] },
@@ -672,7 +682,8 @@ export class CADViewer3D {
       face:  { yaw: 0.0,  pitch: 0.06, dist: 260, target: [0, 2, -25] },
     };
     const p = presets[preset] || presets.iso;
-    this.flyTo(p.target, p.yaw, p.pitch, p.dist);
+    const zf = this._portraitZoomFactor();
+    this.flyTo(p.target, p.yaw, p.pitch, Math.min(560, p.dist * zf));
   }
 
   focusOnPoint(xyz, dist = 95) {
@@ -700,43 +711,103 @@ export class CADViewer3D {
   }
 
   _initControls() {
-    let dragging = false, btn = 0, lx = 0, ly = 0, downX = 0, downY = 0;
+    const pointers = new Map();
+    let btn = 0, downX = 0, downY = 0, hadMultiTouch = false;
+    let prevPinchDist = 0, prevMidX = 0, prevMidY = 0;
     const c = this.canvas;
+    const panBy = (dx, dy) => {
+      const scale = this.dist * 0.0014;
+      const right = [Math.cos(this.yaw), 0, -Math.sin(this.yaw)];
+      const up = [
+        -Math.sin(this.pitch) * Math.sin(this.yaw),
+        Math.cos(this.pitch),
+        -Math.sin(this.pitch) * Math.cos(this.yaw),
+      ];
+      for (let i = 0; i < 3; i++) {
+        this.target[i] += (-dx * right[i] + dy * up[i]) * scale;
+      }
+    };
+    const updatePinchState = () => {
+      const pts = Array.from(pointers.values());
+      if (pts.length >= 2) {
+        prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        prevMidX = 0.5 * (pts[0].x + pts[1].x);
+        prevMidY = 0.5 * (pts[0].y + pts[1].y);
+      } else {
+        prevPinchDist = 0;
+      }
+    };
+
     c.addEventListener("contextmenu", (e) => e.preventDefault());
     c.addEventListener("pointerdown", (e) => {
-      dragging = true;
-      btn = e.button;
-      lx = downX = e.clientX;
-      ly = downY = e.clientY;
       this._anim = null;
-      c.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+      if (pointers.size === 1) {
+        btn = e.button;
+        downX = e.clientX;
+        downY = e.clientY;
+        hadMultiTouch = false;
+      } else {
+        hadMultiTouch = true;
+        updatePinchState();
+      }
+      try { c.setPointerCapture(e.pointerId); } catch (_) {}
     });
     c.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - lx, dy = e.clientY - ly;
-      lx = e.clientX; ly = e.clientY;
-      if (btn === 2 || e.shiftKey) {
-        const scale = this.dist * 0.0014;
-        const right = [Math.cos(this.yaw), 0, -Math.sin(this.yaw)];
-        const up = [-Math.sin(this.pitch)*Math.sin(this.yaw), Math.cos(this.pitch), -Math.sin(this.pitch)*Math.cos(this.yaw)];
-        for (let i = 0; i < 3; i++) {
-          this.target[i] += (-dx * right[i] + dy * up[i]) * scale;
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+
+      if (pointers.size >= 2) {
+        const pts = Array.from(pointers.values());
+        const distNow = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = 0.5 * (pts[0].x + pts[1].x);
+        const midY = 0.5 * (pts[0].y + pts[1].y);
+        if (prevPinchDist > 8 && distNow > 8) {
+          this.dist = Math.max(35, Math.min(600, this.dist * (prevPinchDist / distNow)));
         }
+        panBy(midX - prevMidX, midY - prevMidY);
+        prevPinchDist = distNow;
+        prevMidX = midX;
+        prevMidY = midY;
+        this._dirty = true;
+        return;
+      }
+
+      if (btn === 2 || e.shiftKey) {
+        panBy(dx, dy);
       } else {
         this.yaw -= dx * 0.007;
         this.pitch = Math.max(-1.52, Math.min(1.52, this.pitch + dy * 0.007));
       }
       this._dirty = true;
     });
-    c.addEventListener("pointerup", (e) => {
-      if (!dragging) return;
-      dragging = false;
-      const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (moved < 5 && btn === 0 && this.pickEnabled && this.pickCallback) {
-        const hit = this._raycastPick(e.clientX, e.clientY);
-        if (hit) this.pickCallback(hit);
+    const endPointer = (e, allowPick) => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      pointers.delete(e.pointerId);
+      if (pointers.size >= 2) {
+        updatePinchState();
+        return;
       }
-    });
+      if (pointers.size === 1) {
+        prevPinchDist = 0;
+        return;
+      }
+      if (allowPick && !hadMultiTouch && this.pickEnabled && this.pickCallback) {
+        const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+        const tol = prev.type === "touch" ? 11 : 5;
+        if (moved < tol && (btn === 0 || prev.type === "touch")) {
+          const hit = this._raycastPick(e.clientX, e.clientY);
+          if (hit) this.pickCallback(hit);
+        }
+      }
+    };
+    c.addEventListener("pointerup", (e) => endPointer(e, true));
+    c.addEventListener("pointercancel", (e) => endPointer(e, false));
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
       this._anim = null;

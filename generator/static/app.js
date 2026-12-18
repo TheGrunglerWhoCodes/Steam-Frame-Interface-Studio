@@ -1040,18 +1040,82 @@ $("btnApplyLive").addEventListener("click", (e) => {
 // ------------------------------------------------------------ Multi-Scan Upload & Fusion
 const dz = $("dropzone");
 const fileInput = $("scanFileInput");
-dz.addEventListener("click", () => fileInput.click());
+// iOS/iPadOS & Android file pickers grey out .ply/.stl/.glb when an accept=".ply,..." filter is set
+// because mobile OS UTType/MIME registries rarely map 3D mesh extensions. Only apply accept on desktop!
+const isMobileOS = /iPad|iPhone|iPod|Android/i.test(navigator.userAgent || "")
+  || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+if (!isMobileOS) {
+  fileInput.setAttribute("accept", ".ply,.obj,.stl,.glb,.gltf");
+}
 dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
 dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
 dz.addEventListener("drop", (e) => {
-  e.preventDefault(); dz.classList.remove("dragover");
+  e.preventDefault();
+  e.stopPropagation();
+  dz.classList.remove("dragover");
+  hideGlobalDropOverlay();
   setSelectedScans(Array.from(e.dataTransfer.files));
 });
 fileInput.addEventListener("change", () => {
   if (fileInput.files && fileInput.files.length > 0) {
     setSelectedScans(Array.from(fileInput.files));
+    fileInput.value = "";
   }
 });
+
+// Window-wide drag-and-drop: dropping face scan file(s) anywhere in the window loads them into Step 2
+let globalDragDepth = 0;
+function hasDraggedFiles(e) {
+  const types = e.dataTransfer && e.dataTransfer.types;
+  if (!types) return false;
+  return Array.from(types).includes("Files");
+}
+function hideGlobalDropOverlay() {
+  globalDragDepth = 0;
+  if ($("globalDropOverlay")) $("globalDropOverlay").classList.remove("show");
+  dz.classList.remove("dragover");
+}
+window.addEventListener("dragenter", (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  globalDragDepth++;
+  if ($("globalDropOverlay")) $("globalDropOverlay").classList.add("show");
+});
+window.addEventListener("dragover", (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+});
+window.addEventListener("dragleave", (e) => {
+  if (!hasDraggedFiles(e)) return;
+  globalDragDepth = Math.max(0, globalDragDepth - 1);
+  if (globalDragDepth === 0) hideGlobalDropOverlay();
+});
+window.addEventListener("drop", (e) => {
+  if (!hasDraggedFiles(e)) return;
+  e.preventDefault();
+  hideGlobalDropOverlay();
+  const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+  if (!files.length) return;
+  if ($("welcomeModal") && $("welcomeModal").classList.contains("show")) {
+    closeWelcomeModal();
+  }
+  if (state.mode !== "custom_1piece_tpu" && state.mode !== "custom_face") {
+    applyModeUI("custom_1piece_tpu");
+  }
+  if (isMobileViewport() && $("appLayout")?.dataset.mobileView === "viewer") {
+    setMobileView("split");
+  }
+  if ($("secFaceScan")) {
+    openStepCard($("secFaceScan"));
+    $("secFaceScan").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  setSelectedScans(files);
+  if (state.scanFiles.length > 0) {
+    showToast(`Loaded ${state.scanFiles.length} face scan${state.scanFiles.length > 1 ? "s" : ""} - click Prepare Facial Scan(s)`);
+  }
+});
+window.addEventListener("blur", hideGlobalDropOverlay);
 
 function setSelectedScans(files) {
   const valid = [];
@@ -1177,12 +1241,18 @@ async function pollScanFusion(scanId) {
 }
 
 function setPickMode(which) {
+  const wasPicking = !!state.activePick;
   state.activePick = which;
   viewer.pickEnabled = !!which;
   $("glCanvas").classList.toggle("picking", !!which);
   document.querySelectorAll(".btn-pick").forEach((b) => b.classList.toggle("active", b.dataset.pick === which));
   const banner = $("pickBanner");
   if (which) {
+    if (isMobileViewport() && !wasPicking) {
+      state.mobileViewBeforePick = $("appLayout")?.dataset.mobileView || "split";
+      setMobileView("viewer");
+      requestAnimationFrame(() => viewer.setCameraPreset("face"));
+    }
     // Hide EVERY layer except the face scan while editing landmarks so nothing obstructs clicks!
     if (viewer.layers.has("face_preview")) viewer.setLayerAlpha("face_preview", 1.0);
     for (const lm of state.layerMeta) {
@@ -1199,7 +1269,9 @@ function setPickMode(which) {
     const mid = LANDMARK_MARKER_IDS[which];
     if (mid) viewer.pulseMarker(mid, 3); // Breathe 3 times so it's unmistakable which dot you're editing!
     const names = { pupil_L: "Left Pupil (cyan)", pupil_R: "Right Pupil (green)", nose_tip: "Nose Tip (amber)" };
-    banner.textContent = `Click directly on the 3D face scan to set ${names[which]}`;
+    banner.textContent = isMobileViewport()
+      ? `Tap directly on the 3D face to set ${names[which]}`
+      : `Click directly on the 3D face scan to set ${names[which]}`;
     banner.classList.add("show");
   } else {
     banner.classList.remove("show");
@@ -1212,6 +1284,10 @@ function setPickMode(which) {
     viewer.setLayerVisible("ref_ets_L", lL ? lL.visible : true);
     viewer.setLayerVisible("ref_ets_R", lR ? lR.visible : true);
     syncNoseBlockerVisibility(false);
+    if (isMobileViewport() && wasPicking && state.mobileViewBeforePick) {
+      setMobileView(state.mobileViewBeforePick);
+      state.mobileViewBeforePick = null;
+    }
   }
 }
 
@@ -1598,7 +1674,23 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   updateStepSummaryChips();
 
   setViewTab("result");
-  viewer.setCameraPreset("iso");
+
+  // On mobile phones, collapse floating drawers & switch to full 3D view BEFORE framing camera
+  // so setCameraPreset("iso") reads the full portrait aspect ratio and zooms out cleanly!
+  if (isMobileViewport()) {
+    if ($("liveEditorBody")) {
+      $("liveEditorBody").classList.add("collapsed");
+      if ($("liveToggleLbl")) $("liveToggleLbl").textContent = "▲ Tune";
+    }
+    if ($("auditBody") && audit.overall_status === "pass") {
+      $("auditBody").classList.add("collapsed");
+      if ($("auditToggleLbl")) $("auditToggleLbl").textContent = "▲ Details";
+    }
+    setMobileView("viewer");
+    requestAnimationFrame(() => viewer.setCameraPreset("iso"));
+  } else {
+    viewer.setCameraPreset("iso");
+  }
 
   if (state.downloadAfterGenerate) {
     state.downloadAfterGenerate = false;
@@ -2175,7 +2267,12 @@ api.onInitProgress(({ stage, pct, state: st, mode }) => {
     if ($("bootPct")) $("bootPct").textContent = `${clampedPct}%`;
     // Map 0..100% smoothly from build plate (90% top) up to top of Steam Frame logo (8% top)
     const topPct = 90.0 - (clampedPct / 100.0) * 82.0;
+    const hotBottomPct = Math.max(0.0, 100.0 - topPct - 2.6);
     if ($("bootPrintFill")) $("bootPrintFill").style.clipPath = `inset(${topPct.toFixed(2)}% 0 0 0)`;
+    if ($("bootPrintHot")) {
+      $("bootPrintHot").style.clipPath = `inset(${topPct.toFixed(2)}% 0 ${hotBottomPct.toFixed(2)}% 0)`;
+      $("bootPrintHot").style.opacity = clampedPct >= 100 ? "0" : "1";
+    }
     if ($("bootPrintGantry")) {
       $("bootPrintGantry").style.top = `${topPct.toFixed(2)}%`;
       $("bootPrintGantry").style.opacity = clampedPct >= 100 ? "0" : "1";
@@ -2198,6 +2295,67 @@ api.onInitProgress(({ stage, pct, state: st, mode }) => {
     }
   }
 });
+
+// Responsive Mobile Support (<= 900px)
+function isMobileViewport() {
+  return window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
+}
+
+let wasMobileViewport = isMobileViewport();
+
+function setMobileView(mode) {
+  const layout = $("appLayout");
+  if (!layout) return;
+  const next = (mode === "setup" || mode === "viewer") ? mode : "split";
+  layout.dataset.mobileView = next;
+  document.querySelectorAll("[data-mobile-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-mobile-mode") === next);
+  });
+  // Always start Split view with 3D Scene Layers collapsed so the compact preview stays unobstructed
+  if (next === "split" && isMobileViewport() && $("layersPanel")) {
+    $("layersPanel").classList.add("mobile-collapsed");
+  }
+  if (next !== "setup") {
+    requestAnimationFrame(() => viewer.requestRender());
+  }
+}
+
+document.querySelectorAll("[data-mobile-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => setMobileView(btn.getAttribute("data-mobile-mode")));
+});
+if ($("btnMobileGuide")) {
+  $("btnMobileGuide").addEventListener("click", () => openWelcomeModal());
+}
+if ($("layersHeader") && $("layersPanel")) {
+  $("layersHeader").addEventListener("click", () => {
+    if (!isMobileViewport()) return;
+    $("layersPanel").classList.toggle("mobile-collapsed");
+  });
+  if (isMobileViewport()) {
+    $("layersPanel").classList.add("mobile-collapsed");
+  }
+}
+window.addEventListener("resize", () => {
+  const nowMobile = isMobileViewport();
+  if ($("layersPanel")) {
+    if (!nowMobile) {
+      $("layersPanel").classList.remove("mobile-collapsed");
+    } else if (!wasMobileViewport) {
+      // Crossing from desktop -> mobile (e.g. resizing window or toggling DevTools mobile view)
+      $("layersPanel").classList.add("mobile-collapsed");
+    }
+  }
+  wasMobileViewport = nowMobile;
+  viewer.requestRender();
+});
+
+// Default to Fast mesh quality on mobile touch devices to avoid browser WASM RAM pressure
+if (isMobileViewport() && navigator.maxTouchPoints > 0) {
+  state.meshQuality = "fast";
+  document.querySelectorAll("#segMeshQuality .seg-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.val === "fast");
+  });
+}
 
 applyModeUI("custom_1piece_tpu", true);
 state.lastSnapshot = takeSnapshot();
