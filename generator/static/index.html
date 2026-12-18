@@ -160,8 +160,8 @@
             <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">
               Accepted filetypes: <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b>
             </div>
-            <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">
-              Max upload: <b>up to 20 scans</b> (<b>500 MB</b> total, <b>150 MB</b>/file • auto-compressed 1-by-1)
+            <div id="dropzoneLimitsLine" style="font-size:10.5px; color:var(--muted); margin-top:2px;">
+              Max upload: <b>up to 25 scans</b> (<b>1 GB</b> total, <b>250 MB</b>/file • auto-compressed 1-by-1)
             </div>
             <div class="file-list" id="scanFileList">No scans selected</div>
           </label>
@@ -942,8 +942,8 @@
       </div>
     </div>
 
-    <div style="font-size:11.5px; font-weight:700; color:var(--text); line-height:1.45;">
-      <strong style="font-weight:800; color:#ffffff;">Upload limits:</strong> up to <strong style="font-weight:800; color:#ffffff;">20 scans</strong> (<strong style="font-weight:800; color:#ffffff;">150 MB</strong> per file, <strong style="font-weight:800; color:#ffffff;">500 MB</strong> total) in <code>.ply</code>, <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, or <code>.gltf</code> - compressed 1-by-1 locally in your browser.
+    <div id="welcomeLimitsLine" style="font-size:11.5px; font-weight:700; color:var(--text); line-height:1.45;">
+      <strong style="font-weight:800; color:#ffffff;">Upload limits:</strong> up to <strong style="font-weight:800; color:#ffffff;">25 scans</strong> (<strong style="font-weight:800; color:#ffffff;">250 MB</strong> per file, <strong style="font-weight:800; color:#ffffff;">1 GB</strong> total) in <code>.ply</code>, <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, or <code>.gltf</code> - compressed 1-by-1 locally in your browser.
     </div>
 
     <div class="welcome-foot">
@@ -961,7 +961,7 @@
 <div class="global-drop-overlay" id="globalDropOverlay" aria-hidden="true">
   <div class="global-drop-box">
     <div class="global-drop-title">Drop Face Scan(s) Anywhere</div>
-    <div class="global-drop-sub">Supports <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b> (up to 20 scans)</div>
+    <div class="global-drop-sub">Supports <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b> (up to 25 scans)</div>
   </div>
 </div>
 

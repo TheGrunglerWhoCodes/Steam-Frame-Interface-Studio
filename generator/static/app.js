@@ -13,9 +13,14 @@ function escapeHtml(val) {
     .replace(/'/g, "&#39;");
 }
 
-const MAX_SCAN_FILES = 20;
-const MAX_SINGLE_SCAN_BYTES = 150 * 1024 * 1024; // 150 MB per single scan (32-bit WASM parse safety)
-const MAX_SCAN_TOTAL_BYTES = 500 * 1024 * 1024;  // 500 MB total (stream-compressed 1-by-1!)
+const IS_MOBILE_OS = /iPad|iPhone|iPod|Android/i.test(navigator.userAgent || "")
+  || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+const MAX_SCAN_FILES = IS_MOBILE_OS ? 10 : 25;
+const MAX_SINGLE_SCAN_MB = IS_MOBILE_OS ? 75 : 250;
+const MAX_SCAN_TOTAL_MB = IS_MOBILE_OS ? 250 : 1024;
+const MAX_SCAN_TOTAL_LABEL = IS_MOBILE_OS ? "250 MB" : "1 GB";
+const MAX_SINGLE_SCAN_BYTES = MAX_SINGLE_SCAN_MB * 1024 * 1024;
+const MAX_SCAN_TOTAL_BYTES = MAX_SCAN_TOTAL_MB * 1024 * 1024;
 const ALLOWED_SCAN_EXTS = new Set(["ply", "obj", "stl", "glb", "gltf"]);
 
 const MAGNET_PRESETS = {
@@ -1042,10 +1047,17 @@ const dz = $("dropzone");
 const fileInput = $("scanFileInput");
 // iOS/iPadOS & Android file pickers grey out .ply/.stl/.glb when an accept=".ply,..." filter is set
 // because mobile OS UTType/MIME registries rarely map 3D mesh extensions. Only apply accept on desktop!
-const isMobileOS = /iPad|iPhone|iPod|Android/i.test(navigator.userAgent || "")
-  || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
-if (!isMobileOS) {
+if (!IS_MOBILE_OS) {
   fileInput.setAttribute("accept", ".ply,.obj,.stl,.glb,.gltf");
+} else {
+  if ($("dropzoneLimitsLine")) {
+    $("dropzoneLimitsLine").innerHTML =
+      `Max upload (mobile): <b>up to ${MAX_SCAN_FILES} scans</b> (<b>${MAX_SCAN_TOTAL_LABEL}</b> total, <b>${MAX_SINGLE_SCAN_MB} MB</b>/file)<br><span style="color:#8fd9cc;">Need more? Open on desktop for up to 25 scans (1 GB total, 250 MB/file).</span>`;
+  }
+  if ($("welcomeLimitsLine")) {
+    $("welcomeLimitsLine").innerHTML =
+      `<strong style="font-weight:800; color:#ffffff;">Mobile upload limits:</strong> up to <strong style="font-weight:800; color:#ffffff;">${MAX_SCAN_FILES} scans</strong> (<strong style="font-weight:800; color:#ffffff;">${MAX_SINGLE_SCAN_MB} MB</strong> per file, <strong style="font-weight:800; color:#ffffff;">${MAX_SCAN_TOTAL_LABEL}</strong> total) in <code>.ply</code>, <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, or <code>.gltf</code>.<br><span style="color:#8fd9cc; font-weight:600;">Tip: Open on desktop for higher limits (up to 25 scans, 250 MB/file, 1 GB total).</span>`;
+  }
 }
 dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
 dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
@@ -1127,19 +1139,21 @@ function setSelectedScans(files) {
       return;
     }
     const sz = f.size || 0;
+    const mobileTip = IS_MOBILE_OS ? " Open on desktop to upload larger scans (up to 250 MB/file, 1 GB total)." : "";
     if (sz > MAX_SINGLE_SCAN_BYTES) {
-      alert(`"${f.name}" is ${(sz / (1024 * 1024)).toFixed(0)} MB (max 150 MB per individual scan in-browser). Please decimate or export as binary .ply/.glb.`);
+      alert(`"${f.name}" is ${(sz / (1024 * 1024)).toFixed(0)} MB (max ${MAX_SINGLE_SCAN_MB} MB per individual scan on ${IS_MOBILE_OS ? "mobile" : "desktop"}). Please decimate or export as binary .ply.${mobileTip}`);
       return;
     }
     totalBytes += sz;
     valid.push(f);
   }
+  const mobileTip = IS_MOBILE_OS ? " Open on desktop to upload up to 25 scans (1 GB total)." : "";
   if (valid.length > MAX_SCAN_FILES) {
-    alert(`Too many scan files (${valid.length}). Please select up to ${MAX_SCAN_FILES} scans at a time.`);
+    alert(`Too many scan files (${valid.length}). Please select up to ${MAX_SCAN_FILES} scans at a time.${mobileTip}`);
     return;
   }
   if (totalBytes > MAX_SCAN_TOTAL_BYTES) {
-    alert(`Selected scans total ${(totalBytes / (1024 * 1024)).toFixed(0)} MB (max 500 MB total). Please select fewer scans.`);
+    alert(`Selected scans total ${(totalBytes / (1024 * 1024)).toFixed(0)} MB (max ${MAX_SCAN_TOTAL_LABEL} total). Please select fewer scans.${mobileTip}`);
     return;
   }
   state.scanFiles = valid;
