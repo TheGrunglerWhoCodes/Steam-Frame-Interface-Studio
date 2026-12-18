@@ -126,27 +126,18 @@ function parseSTL(buffer) {
   if (isBinary) {
     const nTri = dv.getUint32(80, true);
     const pos = new Float32Array(nTri * 9);
-    const nrm = new Float32Array(nTri * 9);
     let off = 84;
     for (let i = 0; i < nTri; i++) {
-      let nx = dv.getFloat32(off, true);
-      let ny = dv.getFloat32(off + 4, true);
-      let nz = dv.getFloat32(off + 8, true);
-      const ax = dv.getFloat32(off + 12, true), ay = dv.getFloat32(off + 16, true), az = dv.getFloat32(off + 20, true);
-      const bx = dv.getFloat32(off + 24, true), by = dv.getFloat32(off + 28, true), bz = dv.getFloat32(off + 32, true);
-      const cx = dv.getFloat32(off + 36, true), cy = dv.getFloat32(off + 40, true), cz = dv.getFloat32(off + 44, true);
-      if (Math.hypot(nx, ny, nz) < 1e-6) {
-        const ux = bx-ax, uy = by-ay, uz = bz-az;
-        const vx = cx-ax, vy = cy-ay, vz = cz-az;
-        nx = uy*vz - uz*vy; ny = uz*vx - ux*vz; nz = ux*vy - uy*vx;
-        const l = Math.hypot(nx, ny, nz) || 1;
-        nx /= l; ny /= l; nz /= l;
-      }
       const k = i * 9;
-      pos[k]=ax; pos[k+1]=ay; pos[k+2]=az;
-      pos[k+3]=bx; pos[k+4]=by; pos[k+5]=bz;
-      pos[k+6]=cx; pos[k+7]=cy; pos[k+8]=cz;
-      for (let j = 0; j < 9; j += 3) { nrm[k+j]=nx; nrm[k+j+1]=ny; nrm[k+j+2]=nz; }
+      pos[k]   = dv.getFloat32(off + 12, true);
+      pos[k+1] = dv.getFloat32(off + 16, true);
+      pos[k+2] = dv.getFloat32(off + 20, true);
+      pos[k+3] = dv.getFloat32(off + 24, true);
+      pos[k+4] = dv.getFloat32(off + 28, true);
+      pos[k+5] = dv.getFloat32(off + 32, true);
+      pos[k+6] = dv.getFloat32(off + 36, true);
+      pos[k+7] = dv.getFloat32(off + 40, true);
+      pos[k+8] = dv.getFloat32(off + 44, true);
       off += 50;
     }
     return { positions: pos, normals: computeAutoSmoothNormals(pos, 42), colors: null, vertexCount: nTri * 3 };
@@ -537,7 +528,7 @@ export class CADViewer3D {
     gl.bindVertexArray(null);
   }
 
-  _uploadMesh(geom) {
+  _uploadMesh(geom, keepPositions = false) {
     const gl = this.gl;
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
@@ -559,7 +550,13 @@ export class CADViewer3D {
       gl.vertexAttrib3f(2, 1, 1, 1);
     }
     gl.bindVertexArray(null);
-    return { vao, bufs, vertexCount: geom.vertexCount, hasColors: !!geom.colors, positions: geom.positions };
+    return {
+      vao,
+      bufs,
+      vertexCount: geom.vertexCount,
+      hasColors: !!geom.colors,
+      positions: keepPositions ? geom.positions : null,
+    };
   }
 
   async loadLayer(id, url, opts = {}) {
@@ -580,7 +577,7 @@ export class CADViewer3D {
 
   setLayerGeometry(id, geom, opts = {}) {
     this.removeLayer(id);
-    const gpu = this._uploadMesh(geom);
+    const gpu = this._uploadMesh(geom, !!opts.pickable);
     this.layers.set(id, {
       id,
       gpu,
@@ -839,6 +836,7 @@ export class CADViewer3D {
       const rdl = Math.hypot(...rd) || 1;
       rd = rd.map((v) => v / rdl);
       const pos = layer.gpu.positions;
+      if (!pos) continue;
       for (let i = 0; i < pos.length; i += 9) {
         const ax = pos[i], ay = pos[i+1], az = pos[i+2];
         const e1x = pos[i+3]-ax, e1y = pos[i+4]-ay, e1z = pos[i+5]-az;

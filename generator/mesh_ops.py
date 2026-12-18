@@ -383,9 +383,16 @@ def select_vertices_and_largest_component(mesh: SimpleMesh, keep_vert_mask: np.n
     return out
 
 
-def taubin_smooth(mesh: SimpleMesh, n_iter: int = 4, lam: float = 0.45, mu: float = -0.48) -> SimpleMesh:
+def taubin_smooth(
+    mesh: SimpleMesh,
+    n_iter: int = 4,
+    lam: float = 0.45,
+    mu: float = -0.48,
+    drop_folded: bool = False,
+) -> SimpleMesh:
     """Volume-preserving Taubin Laplacian surface smoothing (pure NumPy/SciPy)."""
-    v = mesh.vertices.copy()
+    v0 = mesh.vertices
+    v = v0.copy()
     f = mesh.faces
     n_v = len(v)
     if n_v < 4 or len(f) < 2:
@@ -393,17 +400,31 @@ def taubin_smooth(mesh: SimpleMesh, n_iter: int = 4, lam: float = 0.45, mu: floa
 
     rows = np.concatenate([f[:, 0], f[:, 1], f[:, 2], f[:, 1], f[:, 2], f[:, 0]])
     cols = np.concatenate([f[:, 1], f[:, 2], f[:, 0], f[:, 0], f[:, 1], f[:, 2]])
-    adj = sparse.coo_matrix((np.ones(len(rows), dtype=np.float64), (rows, cols)), shape=(n_v, n_v)).tocsr()
+    adj = sparse.coo_matrix((np.ones(len(rows), dtype=np.float32), (rows, cols)), shape=(n_v, n_v)).tocsr()
+    del rows, cols
     adj.data[:] = 1.0  # deduplicate shared edges
     deg = np.asarray(adj.sum(axis=1)).ravel()
     inv_deg = np.where(deg > 0, 1.0 / np.maximum(deg, 1.0), 0.0)
     W = sparse.diags(inv_deg) @ adj
+    del adj, deg, inv_deg
 
     for _ in range(n_iter):
         v = v + lam * (W @ v - v)
         v = v + mu * (W @ v - v)
+    del W
 
-    out = SimpleMesh(v, f.copy(), None if mesh.vertex_colors is None else mesh.vertex_colors.copy())
+    f_out = f.copy()
+    if drop_folded and len(f_out):
+        v0_f32 = v0.astype(np.float32, copy=False)
+        v_f32 = v.astype(np.float32, copy=False)
+        fn0 = np.cross(v0_f32[f_out[:, 1]] - v0_f32[f_out[:, 0]], v0_f32[f_out[:, 2]] - v0_f32[f_out[:, 0]])
+        fn1 = np.cross(v_f32[f_out[:, 1]] - v_f32[f_out[:, 0]], v_f32[f_out[:, 2]] - v_f32[f_out[:, 0]])
+        keep = (fn0 * fn1).sum(axis=1) > 0.0
+        del v0_f32, v_f32, fn0, fn1
+        if not keep.all():
+            f_out = f_out[keep]
+
+    out = SimpleMesh(v, f_out, None if mesh.vertex_colors is None else mesh.vertex_colors.copy())
     out.compute_vertex_normals()
     return out
 
@@ -463,11 +484,14 @@ def decimate_preview_mesh(mesh: SimpleMesh, target_tris: int = 45000) -> SimpleM
     f_mapped = inv[f]
     non_deg = (f_mapped[:, 0] != f_mapped[:, 1]) & (f_mapped[:, 1] != f_mapped[:, 2]) & (f_mapped[:, 2] != f_mapped[:, 0])
     f_new = f_mapped[non_deg].astype(np.int32)
+    del f_mapped
     if len(f_new):
-        # Drop folded/inverted-winding triangles and zero-area slivers created by voxel collapse
+        # Drop folded/inverted-winding triangles and zero-area slivers created by voxel collapse (float32 for low RAM)
         f_orig = f[non_deg]
-        fn_orig = np.cross(v[f_orig[:, 1]] - v[f_orig[:, 0]], v[f_orig[:, 2]] - v[f_orig[:, 0]])
-        fn_new = np.cross(v_new[f_new[:, 1]] - v_new[f_new[:, 0]], v_new[f_new[:, 2]] - v_new[f_new[:, 0]])
+        v_f32 = v.astype(np.float32, copy=False)
+        vn_f32 = v_new.astype(np.float32, copy=False)
+        fn_orig = np.cross(v_f32[f_orig[:, 1]] - v_f32[f_orig[:, 0]], v_f32[f_orig[:, 2]] - v_f32[f_orig[:, 0]])
+        fn_new = np.cross(vn_f32[f_new[:, 1]] - vn_f32[f_new[:, 0]], vn_f32[f_new[:, 2]] - vn_f32[f_new[:, 0]])
         orig_len = np.linalg.norm(fn_orig, axis=1)
         new_len = np.linalg.norm(fn_new, axis=1)
         valid = (
@@ -475,18 +499,24 @@ def decimate_preview_mesh(mesh: SimpleMesh, target_tris: int = 45000) -> SimpleM
             & (orig_len > 1e-12)
             & ((fn_new * fn_orig).sum(axis=1) > 0.15 * new_len * orig_len)
         )
+        del f_orig, v_f32, vn_f32, fn_orig, fn_new, orig_len, new_len
         f_new = f_new[valid]
+        del valid
+    del non_deg
     if len(f_new):
         # Deduplicate unordered vertex triplets so [a,b,c] and [a,c,b] never double-blend in WebGL
         f_sorted = np.sort(f_new, axis=1)
         _, uniq_idx = np.unique(f_sorted, axis=0, return_index=True)
+        del f_sorted
         f_new = f_new[np.sort(uniq_idx)]
+        del uniq_idx
         # Compact any unreferenced vertices
         used, inv2 = np.unique(f_new.ravel(), return_inverse=True)
         v_new = v_new[used]
         f_new = inv2.reshape(-1, 3).astype(np.int32)
         if c_new is not None:
             c_new = c_new[used]
+        del used, inv2
     out = SimpleMesh(v_new, f_new, c_new)
     out.compute_vertex_normals()
     return out
