@@ -1,5 +1,5 @@
 /**
- * Steam Frame Interface Studio — Browser Pyodide + manifold-3d WASM Web Worker.
+ * Steam Frame Interface Studio - Browser Pyodide + manifold-3d WASM Web Worker.
  *
  * Runs the exact same Python CAD engine (`generator/engine.py`, `face_fusion.py`, `verify.py`)
  * 100% locally inside the user's browser with zero backend server and zero face-scan upload.
@@ -325,8 +325,8 @@ from generator.engine import (
     generate_interface,
     sample_sg08_stations,
 )
-from generator.face_fusion import compute_headset_transform, fuse_face_scans, place_face_in_headset, stage_single_scan
-from generator.verify import audit_and_package, solve_verified_autofix
+from generator.face_fusion import compute_headset_transform, estimate_optimal_headset_pitch, fuse_face_scans, place_face_in_headset, stage_single_scan
+from generator.verify import audit_and_package, solve_tight_eye_relief, solve_verified_autofix
 
 SCANS_DIR = Path("/app/jobs/scans")
 BUILDS_DIR = Path("/app/jobs/builds")
@@ -407,14 +407,31 @@ def _run_scan_fusion(scan_id, filenames_json, unit_mode, orientation, fusion_met
 def _preview_transform(payload_json):
     data = json.loads(payload_json)
     known_ipd = data.get("known_ipd_mm")
+    base_pitch = float(data.get("base_pitch_deg", 0.0))
+    sweet_spot = None
+    scan_job_id = data.get("scan_job_id")
+    if data.get("solve_sweet_spot") and scan_job_id:
+        native_ply = SCANS_DIR / scan_job_id / "fused_face_native.ply"
+        if native_ply.exists():
+            sweet_spot = estimate_optimal_headset_pitch(
+                native_ply,
+                data["pupil_L"], data["pupil_R"], data["nose_tip"],
+                eye_relief_mm=float(data.get("eye_relief_mm", 16.5)),
+                known_ipd_mm=float(known_ipd) if known_ipd else None,
+                shift_xyz=tuple(float(x) for x in data.get("shift_xyz", [0.0, 0.0, 0.0])),
+            )
+            base_pitch = float(sweet_spot["base_pitch_deg"])
     T, info = compute_headset_transform(
         data["pupil_L"], data["pupil_R"], data["nose_tip"],
         eye_relief_mm=float(data.get("eye_relief_mm", 16.5)),
-        face_pitch_deg=float(data.get("face_pitch_deg", 5.0)),
+        face_pitch_deg=float(data.get("face_pitch_deg", 0.0)),
         shift_xyz=tuple(float(x) for x in data.get("shift_xyz", [0.0, 0.0, 0.0])),
         known_ipd_mm=float(known_ipd) if known_ipd else None,
+        base_pitch_deg=base_pitch,
     )
     info["transform_4x4"] = T.tolist()
+    if sweet_spot is not None:
+        info["sweet_spot"] = sweet_spot
     return json.dumps(info)
 
 def _preview_cushion(payload_json):
@@ -436,9 +453,10 @@ def _preview_cushion(payload_json):
                 T, _ = compute_headset_transform(
                     landmarks["pupil_L"], landmarks["pupil_R"], landmarks["nose_tip"],
                     eye_relief_mm=float(cfg.get("eye_relief_mm", 16.5)),
-                    face_pitch_deg=float(cfg.get("face_pitch_deg", 5.0)),
+                    face_pitch_deg=float(cfg.get("face_pitch_deg", 0.0)),
                     shift_xyz=tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])),
                     known_ipd_mm=float(known_ipd) if known_ipd else None,
+                    base_pitch_deg=float(cfg.get("base_pitch_deg", 0.0)),
                 )
                 face_path = native_ply
     if face_path is None and job_id:
@@ -484,14 +502,16 @@ def _run_generate(job_id, payload_json, progress_fn):
             lm = json.load(open(sdir / "fusion_report.json"))["landmarks_auto"]
         set_prog("Placing fused face scan in Valve headset coordinates...", 6)
         known_ipd = cfg.get("photogrammetry_known_ipd_mm") if cfg.get("photogrammetry_ipd_scale") else None
+        base_pitch = float(cfg.get("base_pitch_deg", 0.0))
         placed_face = bdir / "placed_face.ply"
         place_info = place_face_in_headset(
             fused_ply, placed_face,
             lm["pupil_L"], lm["pupil_R"], lm["nose_tip"],
             eye_relief_mm=float(cfg.get("eye_relief_mm", 16.5)),
-            face_pitch_deg=float(cfg.get("face_pitch_deg", 5.0)),
+            face_pitch_deg=float(cfg.get("face_pitch_deg", 0.0)),
             shift_xyz=tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])),
             known_ipd_mm=float(known_ipd) if known_ipd else None,
+            base_pitch_deg=base_pitch,
         )
         prev_ply = sdir / "fused_face_preview.ply"
         if prev_ply.exists():
@@ -499,9 +519,10 @@ def _run_generate(job_id, payload_json, progress_fn):
                 prev_ply, bdir / "placed_face_preview.ply",
                 lm["pupil_L"], lm["pupil_R"], lm["nose_tip"],
                 eye_relief_mm=float(cfg.get("eye_relief_mm", 16.5)),
-                face_pitch_deg=float(cfg.get("face_pitch_deg", 5.0)),
+                face_pitch_deg=float(cfg.get("face_pitch_deg", 0.0)),
                 shift_xyz=tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])),
                 known_ipd_mm=float(known_ipd) if known_ipd else None,
+                base_pitch_deg=base_pitch,
             )
         with open(bdir / "face_placement.json", "w") as f:
             json.dump(place_info, f, indent=2)
@@ -522,6 +543,23 @@ def _run_autofix(job_id, conflict_ids_json):
     res = solve_verified_autofix(BUILDS_DIR / job_id, conflict_ids=cids)
     gc.collect()
     return json.dumps(res)
+
+def _solve_tight_fit(payload_json):
+    payload = json.loads(payload_json)
+    scan_job_id = payload.get("scan_job_id")
+    if not scan_job_id:
+        raise ValueError("No fused face scan available.")
+    sdir = SCANS_DIR / scan_job_id
+    native_ply = sdir / "fused_face_native.ply"
+    if not native_ply.exists():
+        raise FileNotFoundError("Fused face mesh not found.")
+    lm = payload.get("landmarks")
+    if not lm and (sdir / "fusion_report.json").exists():
+        lm = json.load(open(sdir / "fusion_report.json")).get("landmarks_auto")
+    cfg = payload.get("config") or {}
+    res = solve_tight_eye_relief(native_ply, lm["pupil_L"], lm["pupil_R"], lm["nose_tip"], cfg)
+    gc.collect()
+    return json.dumps(res)
 `);
 
   ready = true;
@@ -538,7 +576,7 @@ self.onmessage = async (ev) => {
     }
 
     if (!ready) {
-      throw new Error("Browser CAD engine is still initializing — please wait a moment.");
+      throw new Error("Browser CAD engine is still initializing - please wait a moment.");
     }
 
     if (cmd === "defaults") {
@@ -614,6 +652,12 @@ self.onmessage = async (ev) => {
 
     if (cmd === "preview_transform") {
       const outJson = pyodide.globals.get("_preview_transform")(JSON.stringify(payload));
+      self.postMessage({ id, ok: true, result: JSON.parse(outJson) });
+      return;
+    }
+
+    if (cmd === "solve_tight_fit") {
+      const outJson = pyodide.globals.get("_solve_tight_fit")(JSON.stringify(payload));
       self.postMessage({ id, ok: true, result: JSON.parse(outJson) });
       return;
     }

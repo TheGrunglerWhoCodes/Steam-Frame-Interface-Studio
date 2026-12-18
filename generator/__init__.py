@@ -1,4 +1,4 @@
-"""Steam Frame Ambilight Pro — Custom & Generic Facial Interface Generator."""
+"""Steam Frame Ambilight Pro - Custom & Generic Facial Interface Generator."""
 from __future__ import annotations
 
 from pathlib import Path

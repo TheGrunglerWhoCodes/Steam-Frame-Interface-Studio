@@ -28,8 +28,8 @@ from .engine import (
     generate_interface,
     sample_sg08_stations,
 )
-from .face_fusion import compute_headset_transform, fuse_face_scans, place_face_in_headset
-from .verify import audit_and_package, solve_verified_autofix
+from .face_fusion import compute_headset_transform, estimate_optimal_headset_pitch, fuse_face_scans, place_face_in_headset
+from .verify import audit_and_package, solve_tight_eye_relief, solve_verified_autofix
 
 
 def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = None) -> Flask:
@@ -135,16 +135,56 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
         data = request.get_json(force=True)
         try:
             known_ipd = data.get("known_ipd_mm")
+            base_pitch = float(data.get("base_pitch_deg", 0.0))
+            sweet_spot = None
+            scan_job_id = data.get("scan_job_id")
+            if data.get("solve_sweet_spot") and scan_job_id:
+                native_ply = scans_dir / scan_job_id / "fused_face_native.ply"
+                if native_ply.exists():
+                    sweet_spot = estimate_optimal_headset_pitch(
+                        native_ply,
+                        data["pupil_L"], data["pupil_R"], data["nose_tip"],
+                        eye_relief_mm=float(data.get("eye_relief_mm", 16.5)),
+                        known_ipd_mm=float(known_ipd) if known_ipd else None,
+                        shift_xyz=tuple(float(x) for x in data.get("shift_xyz", [0.0, 0.0, 0.0])),
+                    )
+                    base_pitch = float(sweet_spot["base_pitch_deg"])
             T, info = compute_headset_transform(
                 data["pupil_L"], data["pupil_R"], data["nose_tip"],
                 eye_relief_mm=float(data.get("eye_relief_mm", 16.5)),
-                face_pitch_deg=float(data.get("face_pitch_deg", 5.0)),
+                face_pitch_deg=float(data.get("face_pitch_deg", 0.0)),
                 shift_xyz=tuple(float(x) for x in data.get("shift_xyz", [0.0, 0.0, 0.0])),
                 known_ipd_mm=float(known_ipd) if known_ipd else None,
+                base_pitch_deg=base_pitch,
             )
             info["transform_4x4"] = T.tolist()
+            if sweet_spot is not None:
+                info["sweet_spot"] = sweet_spot
             return jsonify(info)
         except Exception as e:
+            return jsonify(error=str(e)), 400
+
+    @app.route("/api/face/solve_tight_fit", methods=["POST"])
+    def api_solve_tight_fit():
+        payload = request.get_json(force=True)
+        try:
+            scan_job_id = payload.get("scan_job_id")
+            if not scan_job_id:
+                return jsonify(error="No fused face scan available."), 400
+            native_ply = scans_dir / scan_job_id / "fused_face_native.ply"
+            if not native_ply.exists():
+                return jsonify(error="Fused face mesh not found."), 404
+            lm = payload.get("landmarks")
+            if not lm and (scans_dir / scan_job_id / "fusion_report.json").exists():
+                lm = json.load(open(scans_dir / scan_job_id / "fusion_report.json")).get("landmarks_auto")
+            cfg = payload.get("config") or {}
+            res = solve_tight_eye_relief(
+                native_ply, lm["pupil_L"], lm["pupil_R"], lm["nose_tip"],
+                cfg, valve_cad_override=valve_cad_override,
+            )
+            return jsonify(res)
+        except Exception as e:
+            traceback.print_exc()
             return jsonify(error=str(e)), 400
 
     @app.route("/api/preview/cushion", methods=["POST"])
@@ -168,9 +208,10 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
                         T, _ = compute_headset_transform(
                             landmarks["pupil_L"], landmarks["pupil_R"], landmarks["nose_tip"],
                             eye_relief_mm=float(cfg.get("eye_relief_mm", 16.5)),
-                            face_pitch_deg=float(cfg.get("face_pitch_deg", 5.0)),
+                            face_pitch_deg=float(cfg.get("face_pitch_deg", 0.0)),
                             shift_xyz=tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])),
                             known_ipd_mm=float(known_ipd) if known_ipd else None,
+                            base_pitch_deg=float(cfg.get("base_pitch_deg", 0.0)),
                         )
                         face_path = native_ply
             if face_path is None and job_id:
@@ -188,6 +229,9 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
                 headers={
                     "X-Preview-Ms": str(meta["elapsed_ms"]),
                     "X-Preview-Tris": str(meta["tris"]),
+                    "X-Preview-Hair-Warning": "1" if meta.get("hair_warning") else "0",
+                    "X-Preview-Hair-Pct": str(meta.get("hair_coverage_pct", 0.0)),
+                    "X-Preview-Hair-Bilateral-Pct": str(meta.get("bilateral_hair_pct", 0.0)),
                     "Cache-Control": "no-store",
                 },
             )
@@ -228,14 +272,16 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
                         lm = rep["landmarks_auto"]
                     set_prog("Placing fused face scan in Valve headset coordinates...", 6)
                     known_ipd = cfg.get("photogrammetry_known_ipd_mm") if cfg.get("photogrammetry_ipd_scale") else None
+                    base_pitch = float(cfg.get("base_pitch_deg", 0.0))
                     placed_face = bdir / "placed_face.ply"
                     place_info = place_face_in_headset(
                         fused_ply, placed_face,
                         lm["pupil_L"], lm["pupil_R"], lm["nose_tip"],
                         eye_relief_mm=float(cfg.get("eye_relief_mm", 16.5)),
-                        face_pitch_deg=float(cfg.get("face_pitch_deg", 5.0)),
+                        face_pitch_deg=float(cfg.get("face_pitch_deg", 0.0)),
                         shift_xyz=tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])),
                         known_ipd_mm=float(known_ipd) if known_ipd else None,
+                        base_pitch_deg=base_pitch,
                     )
                     # Also save lightweight placed preview PLY for fast 3D result viewer overlay
                     prev_ply = sdir / "fused_face_preview.ply"
@@ -244,9 +290,10 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
                             prev_ply, bdir / "placed_face_preview.ply",
                             lm["pupil_L"], lm["pupil_R"], lm["nose_tip"],
                             eye_relief_mm=float(cfg.get("eye_relief_mm", 16.5)),
-                            face_pitch_deg=float(cfg.get("face_pitch_deg", 5.0)),
+                            face_pitch_deg=float(cfg.get("face_pitch_deg", 0.0)),
                             shift_xyz=tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])),
                             known_ipd_mm=float(known_ipd) if known_ipd else None,
+                            base_pitch_deg=base_pitch,
                         )
                     with open(bdir / "face_placement.json", "w") as f:
                         json.dump(place_info, f, indent=2)
@@ -336,7 +383,7 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Steam Frame Ambilight Pro — Local Interface Generator Web UI")
+    parser = argparse.ArgumentParser(description="Steam Frame Ambilight Pro - Local Interface Generator Web UI")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5050)
     parser.add_argument("--jobs-dir", type=Path, default=None)

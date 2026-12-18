@@ -4,14 +4,14 @@ A **100% in-browser** custom printable facial interface generator for the **Valv
 
 https://thegrunglerwhocodes.github.io/Steam-Frame-Interface-Studio/
 
-Everything runs locally inside your browser using **Pyodide + `manifold-3d` WebAssembly + WebGL2** — **your 3D face scans never leave your device.**
+Everything runs locally inside your browser using **Pyodide + `manifold-3d` WebAssembly + WebGL2** - **your 3D face scans never leave your device.**
 
 ## Features
-- **1-Piece TPU** — single seamless watertight STL contoured directly to your 3D face scan.
-- **Custom 2-Piece** — rigid carrier (FDM or hollowed MJF PA12) + custom silicone cushion with a 2-part ASA mold and optional fit-check STL.
-- **Custom Spacer** — slim magnetic spacer for Valve's unmodified stock facial interface to attach tundra tracker or other accessories to.
-- **Multi-Scan Fusion & Alignment** — supports up to 20 `.ply` / `.obj` / `.stl` / `.glb` / `.gltf` scans, automatic RGB + 3D eye-socket pupil detection, and Android / Photogrammetry Known-IPD scale calibration `(beta)`.
-- **Real-Time 3D Collision Audit & Auto-Fix** — checks face-to-lens clearance (including Valve's nasal eye-tracking modules), AMVR Prescription Insert V1 clearance, proximity sensor window, and optional Ambilight Pro / Tundra Tracker brow hardware (coming soon).
+- **1-Piece TPU** - single seamless watertight STL contoured directly to your 3D face scan, with optional integrated flexible light-blocker flaps and dual-blocker 3D preview.
+- **Custom 2-Piece** - rigid carrier (FDM) + custom silicone cushion with a 2-part ASA mold and optional fit-check STL.
+- **Custom Spacer** - slim magnetic spacer for Valve's unmodified stock facial interface to attach tundra tracker or other accessories to.
+- **Multi-Scan Fusion & Alignment** - supports up to 20 `.ply` / `.obj` / `.stl` / `.glb` / `.gltf` scans, automatic sweet-spot tilt balancing, dedicated landmark & IPD verification, and Android / Photogrammetry Known-IPD scale calibration `(beta)`.
+- **Real-Time 3D Collision Audit & Auto-Fix** - checks face-to-lens clearance (including Valve's nasal eye-tracking modules), AMVR Prescription Insert V1 clearance, proximity sensor window, hairline/temple-hair guard, and optional Tundra Tracker / Ambilight Pro brow hardware (coming soon).
 
 
 ## Local Development / Static Preview

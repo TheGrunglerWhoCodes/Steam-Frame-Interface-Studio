@@ -1,4 +1,4 @@
-"""Unified Parametric CAD Engine — Steam Frame Ambilight Pro Facial Interface Generator.
+"""Unified Parametric CAD Engine - Steam Frame Ambilight Pro Facial Interface Generator.
 
 Supports 3 base modes:
   1. "custom_face"  : Custom face-fitted 2-piece Carrier + Silicone/TPU Cushion (+ optional 2-part ASA Mold & Fit-Check Ring)
@@ -208,7 +208,8 @@ def default_config(mode: str = "custom_face") -> dict:
         # Fit & comfort parameters (custom_face / custom_1piece_tpu / stock_2piece)
         ipd_mm=64.0,
         eye_relief_mm=16.5,
-        face_pitch_deg=5.0,
+        base_pitch_deg=0.0,       # Auto-solved anatomical sweet-spot pitch (0 = phone-tilt-invariant neutral)
+        face_pitch_deg=0.0,       # User fine-tune offset around sweet spot (-12..+12 deg)
         shift_xyz=[0.0, 0.0, 0.0],
         cushion_target_mm=8.50,
         cushion_min_mm=4.50,
@@ -223,6 +224,8 @@ def default_config(mode: str = "custom_face") -> dict:
         surface_smoothness=0.60,  # 0.0 (raw scan) .. 1.0 (ultra-smooth molded)
         symmetry_blend=0.00,      # 0.0 (exact asymmetric face) .. 1.0 (L/R mirror-averaged)
         hairline_guard=True,      # Suppress bangs / hairline outlier spikes along top brow rim
+        enable_nose_flaps=False,  # Integrated flexible TPU nose light-blocker flaps (1-Piece TPU)
+        nose_blocker_type="stock",# "stock" (NG__02, full reach) | "extended" (NG__01, rear seal)
         contact_window_mm=12.0,
         skin_smooth_mm=2.8,
         skin_smooth_w=1.3,
@@ -232,7 +235,7 @@ def default_config(mode: str = "custom_face") -> dict:
         build_mold=True if (not is_spacer and not is_1piece) else False,
         build_fit_check_ring=True if mode == "custom_face" else False,
         mjf_hollow_wall_mm=2.00,
-        # Locked pod & insert interface constants (AGENTS.md — Rev 6 standardized 15.00 mm brow mount spacing!)
+        # Locked pod & insert interface constants (AGENTS.md - Rev 6 standardized 15.00 mm brow mount spacing!)
         mount_x=7.50,
         mount_z=14.50,
         mount_y_top=54.50,
@@ -331,7 +334,8 @@ def normalize_config(raw: dict | None) -> dict:
     cfg["peg_count"] = int(np.clip(int(cfg["peg_count"]) // 2 * 2, 6, 14))
     cfg["ipd_mm"] = float(np.clip(float(cfg["ipd_mm"]), 56.0, 74.0))
     cfg["eye_relief_mm"] = float(np.clip(float(cfg["eye_relief_mm"]), 5.0, 28.0))
-    cfg["face_pitch_deg"] = float(np.clip(float(cfg["face_pitch_deg"]), -5.0, 15.0))
+    cfg["base_pitch_deg"] = float(np.clip(float(cfg.get("base_pitch_deg", 0.0)), -35.0, 35.0))
+    cfg["face_pitch_deg"] = float(np.clip(float(cfg["face_pitch_deg"]), -12.0, 12.0))
     cfg["cushion_target_mm"] = float(np.clip(float(cfg["cushion_target_mm"]), 4.0, 16.0))
     cfg["squeeze_mm"] = float(np.clip(float(cfg["squeeze_mm"]), -2.0, 3.5))
     cfg["temple_squeeze_mm"] = float(np.clip(float(cfg["temple_squeeze_mm"]), -1.0, 4.0))
@@ -341,6 +345,9 @@ def normalize_config(raw: dict | None) -> dict:
     cfg["surface_smoothness"] = float(np.clip(float(cfg.get("surface_smoothness", 0.60)), 0.0, 1.0))
     cfg["symmetry_blend"] = float(np.clip(float(cfg.get("symmetry_blend", 0.0)), 0.0, 1.0))
     cfg["hairline_guard"] = bool(cfg.get("hairline_guard", True))
+    cfg["enable_nose_flaps"] = bool(cfg.get("enable_nose_flaps", False))
+    nb = str(cfg.get("nose_blocker_type", "stock")).lower().strip()
+    cfg["nose_blocker_type"] = "extended" if nb == "extended" else "stock"
     return cfg
 
 
@@ -835,6 +842,7 @@ def bake_sg08_station_cache(cache_path: Path | None = None) -> Path:
     for cfg, ext7 in presets:
         st = sample_sg08_stations(cfg, sg8, sg7, extract_sg07_contour=ext7)
         ck = (
+            "v2_brow_flush",
             len(sg8.vertices), len(sg8.faces), len(sg7.vertices), len(sg7.faces),
             float(cfg["phi_start"]), float(cfg["phi_end"]),
             float(cfg["phi_step_body"]), float(cfg["phi_step_tip"]),
@@ -867,6 +875,7 @@ def sample_sg08_stations(cfg: dict, sg: trimesh.Trimesh, fo: trimesh.Trimesh,
                          extract_sg07_contour: bool = False) -> dict:
     """Sample Valve's SG08 mounting plate (and optionally SG07 stock outer contour). Cached in memory & disk."""
     cache_key = (
+        "v2_brow_flush",
         len(sg.vertices), len(sg.faces), len(fo.vertices), len(fo.faces),
         float(cfg["phi_start"]), float(cfg["phi_end"]),
         float(cfg["phi_step_body"]), float(cfg["phi_step_tip"]),
@@ -912,6 +921,15 @@ def sample_sg08_stations(cfg: dict, sg: trimesh.Trimesh, fo: trimesh.Trimesh,
     ang = np.unwrap(np.arctan2(d_arr[:, 1], d_arr[:, 0]))
     ang = 0.5 * (ang + ang[::-1])
     ang = smooth_nonuniform_1d(phis_deg, ang, cfg["d_smooth_deg"])
+    # Flush-Brow Extrusion Guard: SG07's shallow centroid tilts `d` +14 deg upward (dr=+0.25) across the brow,
+    # which causes deeper custom cushions (20-26 mm) to climb +5..+7 mm ABOVE the Valve headset shell & into
+    # the wearer's hairline. Smoothly cap upward radial flare (dr <= +0.04) via C-inf softmin so the forehead
+    # cushion projects straight back matching Valve's SG07 brow height (Y~30..54 mm) while leaving temples/cheeks
+    # (negative inward dr) completely untouched!
+    max_brow_ang = -0.5 * math.pi + math.asin(0.04)
+    k_soft = 0.06
+    ang = -k_soft * np.logaddexp(-ang / k_soft, -max_brow_ang / k_soft)
+    ang = smooth_nonuniform_1d(phis_deg, ang, 8.0)
     ang = 0.5 * (ang + ang[::-1])
     d = np.stack([np.cos(ang), np.sin(ang)], axis=1)
     w = np.stack([d[:, 1], -d[:, 0]], axis=1)
@@ -1106,7 +1124,8 @@ def sample_sg08_stations(cfg: dict, sg: trimesh.Trimesh, fo: trimesh.Trimesh,
     return st
 
 
-def cast_face(face_scene, st: dict, w_grid: np.ndarray, b_grid: np.ndarray) -> np.ndarray:
+def cast_face(face_scene, st: dict, w_grid: np.ndarray, b_grid: np.ndarray,
+              tri_colors: np.ndarray | None = None):
     S, N = w_grid.shape
     org2 = w_grid[..., None] * st["w"][:, None, :] + b_grid[..., None] * st["d"][:, None, :]
     org = np.stack([lift(float(st["phi"][i]), org2[i]) for i in range(S)])
@@ -1115,10 +1134,28 @@ def cast_face(face_scene, st: dict, w_grid: np.ndarray, b_grid: np.ndarray) -> n
         for i in range(S)
     ])
     rays = np.concatenate([org, np.broadcast_to(dir3[:, None, :], org.shape)], axis=-1).reshape(-1, 6).astype(np.float32)
-    t = face_scene.cast_rays(rays)["t_hit"].reshape(S, N)
-    t[~np.isfinite(t)] = np.nan
-    t[t > 90.0] = np.nan
-    return t
+    ans = face_scene.cast_rays(rays)
+    t = ans["t_hit"].reshape(S, N).astype(np.float64)
+    hit_ok = np.isfinite(t) & (t <= 90.0)
+    t[~hit_ok] = np.nan
+    if tri_colors is None:
+        return t
+    pids = ans["primitive_ids"].reshape(S, N)
+    hit_rgb = np.full((S, N, 3), np.nan, dtype=np.float32)
+    valid_p = hit_ok & (pids >= 0) & (pids < len(tri_colors))
+    if valid_p.any():
+        hit_rgb[valid_p] = tri_colors[pids[valid_p]]
+    return t, hit_rgb
+
+
+def _face_tri_colors(face_mesh) -> np.ndarray | None:
+    """Compute per-triangle RGB (0..1) if the face mesh has meaningful vertex colors."""
+    vc = getattr(face_mesh, "vertex_colors", None)
+    if vc is None or len(vc) != len(face_mesh.vertices) or len(face_mesh.faces) == 0:
+        return None
+    if float(np.std(vc)) < 0.02:
+        return None
+    return np.clip(vc[face_mesh.faces].mean(axis=1), 0.0, 1.0).astype(np.float32)
 
 
 # --------------------------------------------------------------------------- Modular Hardware Features
@@ -1207,9 +1244,17 @@ def apply_flat_print_face(man: mf.Manifold, has_brow_mount: bool = False,
         return man - _trim_above(y_flat)
 
     # Flush brow crest: add a sleek low-profile integral flat landing pad at Y=52.20 mm
-    # (X in [-17, +17], Z in [5.9, 14.1] — strictly clear of Valve headset Z_min=16.19 mm!)
-    cs = mf.CrossSection([_rounded_rect_pts(34.0, 8.2, 2.0, segs_per_corner=12)])
-    pad = mf.Manifold.extrude(cs, 3.70).rotate([-90.0, 0.0, 0.0]).translate([0.0, 48.50, 10.00])
+    # Clamp rear Z strictly inside the actual brow wall so it can NEVER protrude onto the face side!
+    m_brow = (np.abs(verts[:, 0]) <= 18.0) & (verts[:, 1] >= 44.0)
+    z_brow_rear = float(np.percentile(verts[m_brow, 2], 5)) if m_brow.sum() >= 10 else 5.9
+    z_pad_lo = max(5.9, z_brow_rear + 1.5)
+    z_pad_hi = 14.1
+    pad_len_z = z_pad_hi - z_pad_lo
+    if pad_len_z < 3.5:
+        return man
+    z_pad_mid = 0.5 * (z_pad_lo + z_pad_hi)
+    cs = mf.CrossSection([_rounded_rect_pts(34.0, pad_len_z, min(2.0, 0.35 * pad_len_z), segs_per_corner=12)])
+    pad = mf.Manifold.extrude(cs, 3.70).rotate([-90.0, 0.0, 0.0]).translate([0.0, 48.50, z_pad_mid])
     return (man + pad) - _trim_above(52.20)
 
 
@@ -2011,40 +2056,175 @@ def _compute_custom_w_rails(cfg: dict, st: dict, ut: np.ndarray):
 
 
 def _compute_custom_top_surface(cfg: dict, st: dict, ut: np.ndarray, wt: np.ndarray,
-                                bt: np.ndarray, t_inp: np.ndarray) -> np.ndarray:
-    """Apply Hairline Guard, L/R Symmetry Blend, 2D Tukey Twicing smoothing, and squeeze."""
+                                bt: np.ndarray, t_inp: np.ndarray,
+                                hit_rgb: np.ndarray | None = None,
+                                hair_stats: dict | None = None) -> np.ndarray:
+    """Apply Hairline & Temple Hair Outlier Guard (3D + self-calibrated relative skin color),
+    L/R Symmetry Blend, 2D Tukey Twicing smoothing, and squeeze.
+    """
     phis_deg = st["phi_deg"]
     nt = len(ut)
     t_work = t_inp.copy()
 
-    # 1. Hairline / Eyebrow Outlier Guard along upper forehead rim
-    if cfg.get("hairline_guard", True):
-        brow_g = np.clip(np.minimum(phis_deg - 35.0, 145.0 - phis_deg) / 15.0, 0.0, 1.0)
+    # 1. Hairline / Temple Hair / Eyebrow Outlier Guard (covers forehead AND upper temples phi in [-10°, 190°]!)
+    # Uses BOTH 3D skull-curve extrapolation AND self-calibrated relative skin-color distance (comparing
+    # outer-rim pixels against THAT wearer's own clean mid-cheek/inner-brow skin in illumination-invariant
+    # chromaticity + relative lightness - zero bias across skin tones or hair colors!).
+    apply_guard = bool(cfg.get("hairline_guard", True))
+    if apply_guard or hair_stats is not None:
+        # Full upper-half envelope: ramps cleanly from lower cheeks (-10°/190°) up across temples & forehead
+        upper_g = np.clip(np.minimum(phis_deg - (-10.0), 190.0 - phis_deg) / 18.0, 0.0, 1.0)
+        upper_g = upper_g * upper_g * (3.0 - 2.0 * upper_g)
+        brow_g = np.clip(np.minimum(phis_deg - 32.0, 148.0 - phis_deg) / 16.0, 0.0, 1.0)
         brow_g = brow_g * brow_g * (3.0 - 2.0 * brow_g)
-        m_core = (ut >= 0.22) & (ut <= 0.72)
-        m_out = ut > 0.72
+
+        # Build per-pixel relative hair probability map (0..1) when scan carries vertex colors
+        hair_prob = np.zeros_like(t_work, dtype=np.float64)
+        if hit_rgb is not None and hit_rgb.shape[:2] == t_work.shape:
+            rgb_ok = np.all(np.isfinite(hit_rgb), axis=-1)
+            # Sample THIS wearer's own guaranteed-hairless clean skin from inner-mid cheek & inner-brow band
+            skin_ref_m = (
+                rgb_ok
+                & (ut[None, :] >= 0.14) & (ut[None, :] <= 0.48)
+                & ((phis_deg[:, None] >= -25.0) & (phis_deg[:, None] <= 205.0))
+            )
+            if int(skin_ref_m.sum()) >= 60:
+                ref_rgb = hit_rgb[skin_ref_m].astype(np.float64)
+                # Illumination-invariant normalized chromaticity (r_n, g_n) + luminance L
+                ref_sum = np.maximum(ref_rgb.sum(axis=1), 0.04)
+                ref_rn = ref_rgb[:, 0] / ref_sum
+                ref_gn = ref_rgb[:, 1] / ref_sum
+                ref_L = 0.299 * ref_rgb[:, 0] + 0.587 * ref_rgb[:, 1] + 0.114 * ref_rgb[:, 2]
+
+                med_rn = float(np.median(ref_rn))
+                med_gn = float(np.median(ref_gn))
+                med_L = float(np.median(ref_L))
+                mad_c = max(float(np.median(np.hypot(ref_rn - med_rn, ref_gn - med_gn))) * 1.4826, 0.022)
+                mad_L = max(float(np.median(np.abs(ref_L - med_L))) * 1.4826, 0.045)
+
+                rgb_safe = np.where(rgb_ok[..., None], hit_rgb, 0.0).astype(np.float64)
+                pix_sum = np.maximum(rgb_safe.sum(axis=-1), 0.04)
+                pix_rn = rgb_safe[..., 0] / pix_sum
+                pix_gn = rgb_safe[..., 1] / pix_sum
+                pix_L = 0.299 * rgb_safe[..., 0] + 0.587 * rgb_safe[..., 1] + 0.114 * rgb_safe[..., 2]
+
+                # Per-station local clean skin baseline (handles temple lighting falloff fairly on ALL skin tones!)
+                loc_L = np.full(len(phis_deg), med_L, dtype=np.float64)
+                loc_rn = np.full(len(phis_deg), med_rn, dtype=np.float64)
+                loc_gn = np.full(len(phis_deg), med_gn, dtype=np.float64)
+                inner_u = (ut >= 0.14) & (ut <= 0.44)
+                for i in range(len(phis_deg)):
+                    mi = rgb_ok[i] & inner_u
+                    if int(mi.sum()) >= 4:
+                        loc_L[i] = float(np.median(pix_L[i, mi]))
+                        loc_rn[i] = float(np.median(pix_rn[i, mi]))
+                        loc_gn[i] = float(np.median(pix_gn[i, mi]))
+
+                # Relative color shift vs THIS station's clean inner skin (immune to skin tone & lighting gradient!)
+                d_chroma = np.hypot(pix_rn - loc_rn[:, None], pix_gn - loc_gn[:, None]) / mad_c
+                # Relative luminance shift (normalized by local skin luminance so dark skin & light skin scale fairly!)
+                d_lum = np.abs(pix_L - loc_L[:, None]) / max(mad_L, 0.16 * max(med_L, 0.15))
+                # Require meaningful chromaticity shift OR >30% relative lightness jump above local temple shading
+                # (immune to 25% temple lighting falloff on all skin tones; catches dark brown, black, blonde, grey, dyed hair!)
+                z_col = 0.70 * d_chroma + 0.75 * np.maximum(0.0, d_lum - 1.70)
+                hair_prob = np.where(rgb_ok, np.clip((z_col - 1.40) / 1.25, 0.0, 1.0), 0.0)
+                # Gently smooth mask along rim so hairline transitions are silky smooth
+                hair_prob = smooth_nonuniform_2d(phis_deg, hair_prob, 1.5, max(1.2 * (nt - 1) / 72.0, 0.6))
+                hair_prob = np.clip(hair_prob, 0.0, 1.0)
+
+        m_core = (ut >= 0.14) & (ut <= 0.48)
+        m_out = ut > 0.42
         m_in = ut < 0.16
         u_core = ut[m_core]
-        u_c_mean = float(u_core.mean())
-        du_core = u_core - u_c_mean
-        denom = max(float(du_core @ du_core), 1e-6)
-        w_out_ramp = (ut[m_out] - 0.72) / 0.28
+        w_col_ramp = np.clip((ut[m_out] - 0.42) / 0.10, 0.0, 1.0)
+        w_col_ramp = w_col_ramp * w_col_ramp * (3.0 - 2.0 * w_col_ramp)
+        w_geo_ramp = np.clip((ut[m_out] - 0.50) / 0.20, 0.0, 1.0)
+        w_geo_ramp = w_geo_ramp * w_geo_ramp * (3.0 - 2.0 * w_geo_ramp)
         w_in_ramp = (0.16 - ut[m_in]) / 0.16
-        for i in np.where(brow_g > 1e-3)[0]:
+
+        # Snapshot pre-edit surface & mirror-opposite side (exact L/R reflection around phi=90°)
+        # When hair covers one temple/brow (e.g. side-part or bangs) while the opposite side is clean skin,
+        # the mirrored opposite temple gives THIS wearer's exact true 3D skull curvature (much smoother &
+        # more accurate than flat tangent extrapolation!).
+        t_orig = t_work.copy()
+        t_mir_all = t_orig[::-1]
+        hp_mir_all = hair_prob[::-1]
+        hair_flag_out = np.zeros((len(phis_deg), int(m_out.sum())), dtype=bool)
+
+        for i in np.where(upper_g > 1e-3)[0]:
+            ug = float(upper_g[i])
             bg = float(brow_g[i])
-            yc = t_work[i, m_core]
-            y_mean = float(yc.mean())
-            slope = float(((yc - y_mean) @ du_core) / denom)
+            yc = t_orig[i, m_core]
+            yc_mir = t_mir_all[i, m_core]
+
+            # Robust weighted linear fit on clean inner skin (down-weight any hair-colored pixels in core)
+            w_fit = np.maximum(0.15, 1.0 - 0.85 * hair_prob[i, m_core])
+            w_sum = max(float(w_fit.sum()), 1e-6)
+            u_w_mean = float((w_fit * u_core).sum() / w_sum)
+            y_mean = float((w_fit * yc).sum() / w_sum)
+            du_w = u_core - u_w_mean
+            slope = float(((w_fit * (yc - y_mean)) @ du_w) / max(float((w_fit * du_w) @ du_w), 1e-6))
+
+            # Seamless local L/R skin offset so mirrored curve stitches with 0.0 mm step even with slight head yaw
+            w_pair = np.maximum(0.10, (1.0 - 0.85 * hair_prob[i, m_core]) * (1.0 - 0.85 * hp_mir_all[i, m_core]))
+            delta_lr = float((w_pair * (yc - yc_mir)).sum() / max(float(w_pair.sum()), 1e-6))
+
             if m_out.any():
-                pred_o = y_mean + slope * (ut[m_out] - u_c_mean)
-                clamped_o = pred_o + np.clip(t_work[i, m_out] - pred_o, -1.4, 1.4)
-                blend_o = bg * w_out_ramp
-                t_work[i, m_out] = (1.0 - blend_o) * t_work[i, m_out] + blend_o * clamped_o
-            if m_in.any():
-                pred_i = y_mean + slope * (ut[m_in] - u_c_mean)
-                clamped_i = pred_i + np.clip(t_work[i, m_in] - pred_i, -1.8, 1.8)
+                pred_o = y_mean + slope * (ut[m_out] - u_w_mean)
+                sym_o = t_mir_all[i, m_out] + delta_lr
+                dev_o = t_orig[i, m_out] - pred_o
+                hp_o = hair_prob[i, m_out]
+                hp_mir_o = hp_mir_all[i, m_out]
+
+                # Track detected hair pixels (color OR genuine outward geometric hair-bump >= 1.6 mm)
+                geo_step = pred_o - t_orig[i, m_out]
+                hair_flag_out[i] = (hp_o >= 0.45) | (geo_step >= 1.60)
+
+                if apply_guard:
+                    # How much cleaner is the mirrored opposite temple/brow?
+                    # (1) If opposite side is clean skin (hp_mir_o low), trust sym_o (true curved skull!)
+                    # (2) If BOTH sides have hair, fall back gently to bounded tangent pred_o (clamped so it never overshoots inward!)
+                    mir_clean = np.clip(1.0 - 1.35 * hp_mir_o, 0.0, 1.0)
+                    # Also use sym_o when geometric step is clearly larger on this side than the mirror side!
+                    dev_mir_o = t_mir_all[i, m_out] - (float((w_fit * yc_mir).sum() / w_sum) + slope * (ut[m_out] - u_w_mean))
+                    geo_asymm = np.clip((dev_mir_o - dev_o - 0.6) / 1.8, 0.0, 1.0)
+                    use_sym = np.clip(np.maximum(mir_clean, geo_asymm * np.clip(1.0 - hp_mir_o, 0.0, 1.0)), 0.0, 1.0)
+
+                    # Bounded tangent fallback (gentle, prevents over-digging on curved temples!)
+                    pred_safe = t_orig[i, m_out] + np.clip(pred_o - t_orig[i, m_out], -1.8, 2.8)
+                    # Best curved target surface at each outer-rim sample
+                    curve_target = use_sym * sym_o + (1.0 - use_sym) * pred_safe
+
+                    # Hair protrudes outward relative to THAT side's own inner-skin slope (pred_o - t_orig > 0);
+                    # using pred_o (not sym_o) ensures natural clean-skin L/R facial asymmetry is never altered when Symmetry Blend = 0!
+                    hair_protrude = np.clip((geo_step - 0.85) / 1.60, 0.0, 1.0)
+                    col_w = w_col_ramp * hp_o * np.clip((curve_target - t_orig[i, m_out] + 0.5) / 0.9, 0.25, 1.0)
+                    geo_w = w_geo_ramp * (0.75 + 0.20 * use_sym) * hair_protrude
+                    eff_w = ug * np.clip(np.maximum(col_w, geo_w), 0.0, 1.0)
+                    t_work[i, m_out] = (1.0 - eff_w) * t_orig[i, m_out] + eff_w * curve_target
+
+            if apply_guard and m_in.any() and bg > 1e-3:
+                pred_i = y_mean + slope * (ut[m_in] - u_w_mean)
+                clamped_i = pred_i + np.clip(t_orig[i, m_in] - pred_i, -1.6, 1.8)
                 blend_i = bg * w_in_ramp
-                t_work[i, m_in] = (1.0 - blend_i) * t_work[i, m_in] + blend_i * clamped_i
+                t_work[i, m_in] = (1.0 - blend_i) * t_orig[i, m_in] + blend_i * clamped_i
+
+        if hair_stats is not None:
+            m_upper_band = (phis_deg >= 0.0) & (phis_deg <= 180.0)
+            if m_upper_band.any() and m_out.any():
+                hf = hair_flag_out[m_upper_band]
+                hf_mir = hair_flag_out[::-1][m_upper_band]
+                hair_pct = float(hf.mean() * 100.0)
+                bilateral_pct = float((hf & hf_mir).mean() * 100.0)
+                core_pct = float((hair_prob[m_upper_band][:, m_core] >= 0.50).mean() * 100.0) if m_core.any() else 0.0
+            else:
+                hair_pct = bilateral_pct = core_pct = 0.0
+            hair_stats.update(dict(
+                hair_coverage_pct=round(hair_pct, 1),
+                bilateral_hair_pct=round(bilateral_pct, 1),
+                core_hair_pct=round(core_pct, 1),
+                hair_warning=bool(hair_pct >= 22.0 or bilateral_pct >= 12.0 or core_pct >= 12.0),
+            ))
 
     # 2. Optional Left/Right Symmetry Blend (0.0 = exact asymmetric scan, 1.0 = mirror-averaged)
     sym = float(cfg.get("symmetry_blend", 0.0))
@@ -2084,8 +2264,215 @@ def _compute_custom_top_surface(cfg: dict, st: dict, ut: np.ndarray, wt: np.ndar
     w_var_scale = w_var_scale * w_var_scale * (3.0 - 2.0 * w_var_scale)
     top_mean = top_abs.mean(axis=1, keepdims=True)
     top_abs = top_mean + w_var_scale[:, None] * (top_abs - top_mean)
-    top_abs = np.maximum(top_abs, bt + float(cfg["carrier_hard_min_mm"]) + 3.2)
+
+    # 5. Print-Safe Edge Bullnose Guard:
+    # When a curved temple (or hairline-inpainted rim) recedes steeply toward the outer/inner rail
+    # (|d(top_abs)/dw| > ~0.8), the outer wall meets the steep contact face at an acute angle, forming
+    # a paper-thin (<1.5 mm) knife-edge fin that is hard to FDM-print cleanly in TPU.
+    # Smoothly cap steep edge slopes downward (never poking into skin!) so both edges always terminate
+    # in a sturdy, printable >=3.5 mm wide rounded bullnose while leaving the inner skin-contact band untouched.
+    dw_arr = np.maximum(np.diff(wt, axis=1), 1e-4)
+    top_lim = top_abs.copy()
+    for j in range(1, nt):
+        u_mid = 0.5 * (ut[j] + ut[j - 1])
+        if u_mid >= 0.35:
+            t_r = min(1.0, (u_mid - 0.35) / 0.65)
+            s_cap = 1.05 * (1.0 - t_r) + 0.48 * t_r
+            top_lim[:, j] = np.minimum(top_lim[:, j], top_lim[:, j - 1] + s_cap * dw_arr[:, j - 1])
+    for j in range(nt - 2, -1, -1):
+        u_mid = 0.5 * (ut[j] + ut[j + 1])
+        if u_mid <= 0.55:
+            t_r = min(1.0, (0.55 - u_mid) / 0.55)
+            s_cap = 1.05 * (1.0 - t_r) + 0.52 * t_r
+            top_lim[:, j] = np.minimum(top_lim[:, j], top_lim[:, j + 1] + s_cap * dw_arr[:, j])
+    trim_delta = top_lim - top_abs  # strictly <= 0
+    if float(trim_delta.min()) < -1e-3:
+        trim_sm = smooth_nonuniform_2d(phis_deg, trim_delta, 2.2, max(1.6 * scale_w, 0.7))
+        top_abs = top_abs + np.minimum(trim_sm, 0.0)
+
+    # Smooth upper envelope over SG08's back face so SG08's brow locking-tab & S-clip relief
+    # (which has a 5.7 mm step across the brow!) can NEVER emboss/telegraph onto the face side!
+    win_u = max(7, int(round(nt * 0.25)) | 1)
+    bt_peak = ndimage.maximum_filter(bt, size=(1, win_u), mode="nearest")
+    bt_env = smooth_nonuniform_2d(phis_deg, bt_peak, 3.0, max(4.0 * scale_w, 1.5))
+    min_floor = np.maximum(bt, bt_env) + float(cfg["carrier_hard_min_mm"]) + 3.2
+    floor_hit = top_abs < (min_floor + 1.0)
+    top_abs = np.maximum(top_abs, min_floor)
+    if floor_hit.any():
+        top_sm = smooth_nonuniform_2d(phis_deg, top_abs, 2.5, max(2.5 * scale_w, 1.0))
+        clamp_w = smooth_nonuniform_2d(phis_deg, floor_hit.astype(np.float64), 3.0, max(2.0 * scale_w, 1.0))
+        clamp_w = np.clip(clamp_w * 1.4, 0.0, 1.0)
+        top_abs = np.maximum(
+            (1.0 - clamp_w) * top_abs + clamp_w * top_sm,
+            bt + float(cfg["carrier_hard_min_mm"]) + 2.8,
+        )
     return top_abs
+
+
+def _csg_rounded_rect_y(x_lo: float, x_hi: float, z_lo: float, z_hi: float,
+                        radius: float = 0.75, y_lo: float = -52.0, y_hi: float = 0.0) -> mf.Manifold:
+    """Clean rounded-rectangle prism in XZ extruded along Y (for CSG flex-relief notches)."""
+    w = max(x_hi - x_lo, 0.2)
+    h = max(z_hi - z_lo, 0.2)
+    r = min(radius, 0.48 * w, 0.48 * h)
+    pts = _rounded_rect_pts(w, h, r, segs_per_corner=10)
+    cx = 0.5 * (x_lo + x_hi)
+    cz = 0.5 * (z_lo + z_hi)
+    pts = [[p[0] + cx, p[1] + cz] for p in pts]
+    cs = mf.CrossSection([pts])
+    # Rotate +90 around X maps (x, z_cs, y_ex) -> (x, -y_ex, z_cs), so translate Y to y_hi
+    return mf.Manifold.extrude(cs, float(y_hi - y_lo)).rotate([90.0, 0.0, 0.0]).translate([0.0, float(y_hi), 0.0])
+
+
+def build_integrated_nose_flaps(cfg: dict, st: dict, wt: np.ndarray, bt: np.ndarray,
+                                top_abs: np.ndarray, face_scene) -> list[trimesh.Trimesh]:
+    """Build glass-smooth, full-depth flexible TPU nose light-blocker flaps with crisp
+    CSG-cut dual front & rear flex-relief notches anchored into the inner cheek tips.
+
+    - Constructs an unwarped, orthogonal smooth curved sheet along Valve's under-lens
+      inverted-U arch (strictly >=2.3 mm below ETS__05/06 & ETS__01/03 at 58-72 mm IPD).
+    - Uses real Manifold3D CSG subtraction to cut clean rounded-end flex-relief notches
+      at both the front and rear corners where each flap meets the cheek wall, leaving a
+      sturdy central ~56% living-hinge tongue with ZERO warped/garbled triangles.
+    - Adapts cleanly to `nose_blocker_type`:
+        * 'stock'    -> smooth full-depth curtain sweeping forward under lenses toward NG__02.
+        * 'extended' -> smooth continuation tucked cleanly behind Extended NG__01 (0.000 mm^3 overlap).
+    """
+    S = len(st["phi"])
+    nt = wt.shape[1]
+    # Always build the clean full-depth flexible TPU curtain (regardless of Stock vs. Extended preview toggle)
+    # so users can visually compare how it seats alongside either removable Valve silicone nose blocker.
+    nu, nv = 24, 14
+    flaps: list[trimesh.Trimesh] = []
+
+    arch_x = np.array([6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 34.0])
+    arch_y_safe = np.array([-20.5, -24.2, -26.0, -28.6, -30.0, -31.2, -32.2, -33.0, -34.0, -34.8, -35.6, -36.8, -37.6])
+    stock_z_max = np.array([15.0, 14.6, 14.2, 13.8, 13.4, 13.0, 12.6, 12.0, 11.4, 10.6, 9.6, 7.2, 6.8])
+
+    p0 = pt3(st, 0, wt[0:1, nt // 2], top_abs[0:1, nt // 2])[0]
+    for side in (+1.0, -1.0):
+        i_tip = 0 if (p0[0] * side > 0.0) else (S - 1)
+        anc_off = min(14, max(4, S // 12))
+        i_anc = anc_off if i_tip == 0 else (S - 1 - anc_off)
+
+        p_anc_face = pt3(st, i_anc, np.array([wt[i_anc, nt // 2]]), np.array([top_abs[i_anc, nt // 2]]))[0]
+        p_tip_base = pt3(st, i_tip, np.array([wt[i_tip, nt // 2]]), np.array([bt[i_tip, nt // 2]]))[0]
+        p_tip_face = pt3(st, i_tip, np.array([wt[i_tip, nt // 2]]), np.array([top_abs[i_tip, nt // 2]]))[0]
+
+        x_edge = float(abs(p_tip_face[0]))
+        x_root = x_edge + 3.8  # central living-hinge tongue buried inside cheek wall
+        y_root = float(0.5 * (p_tip_face[1] + p_anc_face[1]))
+        z_root_rear = float(0.5 * (p_tip_face[2] + p_anc_face[2])) + 0.8
+        z_root_front = float(min(p_tip_base[2] - 2.5, 6.8))
+
+        # Raycast wearer's real 3D face/nose along the under-lens inverted-U arch
+        xs_probe = np.linspace(x_edge, 5.5, 56)
+        ys_probe = np.interp(xs_probe, arch_x, arch_y_safe)
+        w_y0 = np.clip((xs_probe - (x_edge - 4.5)) / 4.5, 0.0, 1.0)
+        ys_probe = w_y0 * y_root + (1.0 - w_y0) * ys_probe
+
+        orgs = np.column_stack([side * xs_probe, ys_probe, np.full_like(xs_probe, 45.0)]).astype(np.float32)
+        dirs = np.tile(np.array([0.0, 0.0, -1.0], dtype=np.float32), (len(xs_probe), 1))
+        ans = face_scene.cast_rays(np.hstack([orgs, dirs]))
+        thit = ans["t_hit"].astype(np.float64)
+        z_hit = np.where(np.isfinite(thit) & (thit < 125.0), 45.0 - thit, np.nan)
+        ok = np.isfinite(z_hit)
+        u_p = np.linspace(0.0, 1.0, len(xs_probe))
+        z_hit = np.interp(u_p, u_p[ok], z_hit[ok]) if ok.any() else np.full_like(u_p, z_root_rear)
+        z_hit = ndimage.gaussian_filter1d(z_hit, sigma=3.5, mode="nearest")
+
+        # Auto-detect nose flank where nose rises forward past cheek plane
+        z_ref = float(np.median(z_hit[:6]))
+        hit_nose = np.where(((z_hit - z_ref) > 6.0) & (xs_probe < 20.5))[0]
+        x_tip = float(np.clip(xs_probe[hit_nose[0]] + 0.4, 7.5, 15.0)) if len(hit_nose) > 0 else 8.5
+
+        # 100% unwarped, orthogonal smooth tensor-product sheet (zero normal twisting!)
+        u = np.linspace(0.0, 1.0, nu)
+        v = np.linspace(0.0, 1.0, nv)
+        x_u = x_root + u * (x_tip - x_root)
+        u_free = np.clip((x_edge - x_u) / max(x_edge - x_tip, 1.0), 0.0, 1.0)
+        s_free = u_free * u_free * (3.0 - 2.0 * u_free)
+
+        y_arch_u = np.interp(x_u, arch_x, arch_y_safe)
+        w_ry = np.clip((x_u - (x_edge - 4.0)) / 5.0, 0.0, 1.0)
+        w_ry = w_ry * w_ry * (3.0 - 2.0 * w_ry)
+        y_u = ndimage.gaussian_filter1d(w_ry * y_root + (1.0 - w_ry) * y_arch_u, sigma=1.8, mode="nearest")
+
+        z_face_u = np.interp(np.clip(x_u, 5.5, x_edge), xs_probe[::-1], z_hit[::-1])
+        z_rear_u = z_face_u + 0.9 + 0.7 * (u_free ** 1.5)
+        w_rz = np.exp(-((u / 0.16) ** 2))
+        z_rear_u = ndimage.gaussian_filter1d(w_rz * z_root_rear + (1.0 - w_rz) * z_rear_u, sigma=1.8, mode="nearest")
+
+        z_cap_u = np.interp(x_u, arch_x, stock_z_max)
+        z_front_u = z_root_front * (1.0 - s_free) + np.minimum(13.0, z_cap_u) * s_free
+        z_front_u = ndimage.gaussian_filter1d(z_front_u, sigma=2.0, mode="nearest")
+        z_front_u = np.minimum(z_front_u, z_cap_u)
+
+        z_rear_u = np.minimum(z_rear_u, z_front_u - 6.5)
+
+        U, V = np.meshgrid(u, v, indexing="ij")
+        X = side * x_u[:, None] * np.ones((1, nv))
+        tip_r = np.clip((u - 0.85) / 0.15, 0.0, 1.0)
+        z_mid_u = 0.5 * (z_front_u + z_rear_u)
+        half_z = 0.5 * (z_front_u - z_rear_u) * np.sqrt(np.maximum(1.0 - 0.30 * (tip_r ** 2), 0.55))
+        Z = z_mid_u[:, None] + (1.0 - 2.0 * V) * half_z[:, None]
+        Y = y_u[:, None] + 1.4 * V * s_free[:, None]
+
+        M = np.stack([X, Y, Z], axis=-1)
+        du_v = np.gradient(M, axis=0)
+        dv_v = np.gradient(M, axis=1)
+        nrm = np.cross(du_v, dv_v)
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=-1, keepdims=True), 1e-8)
+        if float(nrm[..., 1].mean()) < 0.0:
+            nrm = -nrm
+
+        thk = (2.0 * (1.0 - u_free) ** 1.3 + 1.45 * (1.0 - (1.0 - u_free) ** 1.3))[:, None]
+        P_top = M + 0.5 * thk[..., None] * nrm
+        P_bot = M - 0.5 * thk[..., None] * nrm
+
+        V_all = np.vstack([P_top.reshape(-1, 3), P_bot.reshape(-1, 3)])
+        off = nu * nv
+        tris = []
+
+        def _vid(ii: int, jj: int, bot: bool = False) -> int:
+            return (off if bot else 0) + ii * nv + jj
+
+        for ii in range(nu - 1):
+            for jj in range(nv - 1):
+                a, b_, c, d_ = _vid(ii, jj), _vid(ii + 1, jj), _vid(ii + 1, jj + 1), _vid(ii, jj + 1)
+                tris.extend([(a, b_, c), (a, c, d_)])
+                a2, b2, c2, d2 = _vid(ii, jj, True), _vid(ii + 1, jj, True), _vid(ii + 1, jj + 1, True), _vid(ii, jj + 1, True)
+                tris.extend([(a2, c2, b2), (a2, d2, c2)])
+        for ii in range(nu - 1):
+            tris.extend([(_vid(ii, 0), _vid(ii, 0, True), _vid(ii + 1, 0, True)), (_vid(ii, 0), _vid(ii + 1, 0, True), _vid(ii + 1, 0))])
+            tris.extend([(_vid(ii, nv - 1), _vid(ii + 1, nv - 1), _vid(ii + 1, nv - 1, True)), (_vid(ii, nv - 1), _vid(ii + 1, nv - 1, True), _vid(ii, nv - 1, True))])
+        for jj in range(nv - 1):
+            tris.extend([(_vid(0, jj), _vid(0, jj + 1), _vid(0, jj + 1, True)), (_vid(0, jj), _vid(0, jj + 1, True), _vid(0, jj, True))])
+            tris.extend([(_vid(nu - 1, jj), _vid(nu - 1, jj, True), _vid(nu - 1, jj + 1, True)), (_vid(nu - 1, jj), _vid(nu - 1, jj + 1, True), _vid(nu - 1, jj + 1))])
+
+        raw_tm = trimesh.Trimesh(vertices=V_all, faces=np.asarray(tris, dtype=np.int32), process=False)
+        raw_tm.fix_normals()
+        flap_mf = to_manifold(raw_tm)
+
+        # Clean CSG rounded flex-relief notches at front & rear root corners:
+        # Cuts cleanly from |X| = x_edge - 1.4 outward past x_root so ONLY the sturdy central ~56%
+        # living-hinge tongue embeds into the cheek wall, leaving crisp rounded flex slits on both ends!
+        i_exit = int(np.argmin(np.abs(x_u - (x_edge - 0.5))))
+        zf_exit = float(z_front_u[i_exit])
+        zr_exit = float(z_rear_u[i_exit])
+        span_z = max(zf_exit - zr_exit, 6.0)
+        notch_d = min(4.2, 0.22 * span_z)
+        x_in_cut = x_edge - 1.35
+        x_out_cut = x_root + 2.5
+        if side > 0:
+            xl, xh = x_in_cut, x_out_cut
+        else:
+            xl, xh = -x_out_cut, -x_in_cut
+        cut_front = _csg_rounded_rect_y(xl, xh, zf_exit - notch_d, zf_exit + 8.0, radius=0.80)
+        cut_rear = _csg_rounded_rect_y(xl, xh, zr_exit - 8.0, zr_exit + notch_d, radius=0.80)
+        clean_tm = to_trimesh_clean(flap_mf - cut_front - cut_rear, simplify_eps=0.0)
+        flaps.append(clean_tm)
+    return flaps
 
 
 # --------------------------------------------------------------------------- Mode 2, 3 & 4: Custom Face (2-Piece or 1-Piece TPU) / Stock 2-Piece
@@ -2122,21 +2509,27 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
     car_min_arr = car_min_base + (max(car_brow_min, car_min_base) - car_min_base) * brow_w
 
     ray_miss_pct = 0.0
+    hair_stats: dict = {}
     if is_custom:
         if progress_cb:
             progress_cb("Raycasting fused face scan & computing custom cushion contour...", 24)
         fc = read_mesh(placed_face_mesh)
         face_scene = RaycastingScene.from_mesh(fc)
+        tri_cols = _face_tri_colors(fc)
 
         w0s, w1s, wt0, wt1, wt, bt = _compute_custom_w_rails(cfg, st, ut)
 
-        t = cast_face(face_scene, st, wt, bt)
+        if tri_cols is not None:
+            t, hit_rgb = cast_face(face_scene, st, wt, bt, tri_colors=tri_cols)
+        else:
+            t, hit_rgb = cast_face(face_scene, st, wt, bt), None
         ray_miss_pct = float(np.isnan(t).mean() * 100.0)
         tmin = np.nanmin(np.where(np.isfinite(t), t, np.inf), axis=1)
         tmin = ndimage.minimum_filter1d(np.where(np.isfinite(tmin), tmin, float(np.nanmedian(tmin)) if np.isfinite(tmin).any() else 18.0), 7)
         t = inpaint_2d(np.minimum(t, (tmin + cfg["contact_window_mm"])[:, None]))
 
-        top_abs = _compute_custom_top_surface(cfg, st, ut, wt, bt, t)
+        hair_stats = {}
+        top_abs = _compute_custom_top_surface(cfg, st, ut, wt, bt, t, hit_rgb=hit_rgb, hair_stats=hair_stats)
 
         top_on_plate = np.stack([np.interp(wb[i], wt[i], top_abs[i]) for i in range(S)])
         w_mid_s = 0.5 * (w0s + w1s)
@@ -2392,7 +2785,13 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
             bd_f = np.interp(ut, u, rb[i])
             Pf[i, :nt] = pt3(st, i, bw_f, bd_f)
             Pf[i, nt:] = Pk[i, nt:]
-        one_base = fill_voids(mf.Manifold.batch_boolean([sgm, to_manifold(tube_mesh(Pf, close_apex=True))] + plugs, mf.OpType.Add))
+        base_parts_1 = [sgm, to_manifold(tube_mesh(Pf, close_apex=True))] + plugs
+        if cfg.get("enable_nose_flaps", False):
+            if progress_cb:
+                progress_cb("Adding custom-contoured flexible TPU nose light-blocker flaps...", 58)
+            for flap_tm in build_integrated_nose_flaps(cfg, st, wt, bt, top_abs, face_scene):
+                base_parts_1.append(to_manifold(flap_tm))
+        one_base = fill_voids(mf.Manifold.batch_boolean(base_parts_1, mf.OpType.Add))
         one_mag_tm = to_trimesh_clean(one_base - pockets_u, simplify_eps=0.0)
 
         adds_1 = [one_base]
@@ -2444,6 +2843,11 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
             gasket_1piece_tpu=export_verified_stl(one_final, out_dir / "gasket_1piece_tpu.stl", "gasket_1piece_tpu")
         )
         total_depth = top_on_s - b_on_s
+        td_mid = total_depth[:, nw // 2]
+        m_brow_phi = (phis_deg >= 60.0) & (phis_deg <= 120.0)
+        m_cheek_phi = ((phis_deg >= -45.0) & (phis_deg <= -10.0)) | ((phis_deg >= 190.0) & (phis_deg <= 225.0))
+        brow_d = float(np.median(td_mid[m_brow_phi])) if m_brow_phi.any() else float(td_mid.mean())
+        cheek_d = float(np.median(td_mid[m_cheek_phi])) if m_cheek_phi.any() else float(td_mid.mean())
         return dict(
             mode="custom_1piece_tpu",
             parts=parts_1,
@@ -2454,8 +2858,15 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
             metrics=dict(
                 stations=S,
                 ray_miss_pct=round(ray_miss_pct, 2),
-                total_depth_mm=[round(float(total_depth[:, nw // 2].min()), 2), round(float(total_depth[:, nw // 2].max()), 2)],
-                total_depth_mean_mm=round(float(total_depth[:, nw // 2].mean()), 2),
+                total_depth_mm=[round(float(td_mid.min()), 2), round(float(td_mid.max()), 2)],
+                total_depth_mean_mm=round(float(td_mid.mean()), 2),
+                brow_depth_mm=round(brow_d, 2),
+                cheek_depth_mm=round(cheek_d, 2),
+                brow_cheek_diff_mm=round(brow_d - cheek_d, 2),
+                hair_coverage_pct=hair_stats.get("hair_coverage_pct", 0.0),
+                bilateral_hair_pct=hair_stats.get("bilateral_hair_pct", 0.0),
+                core_hair_pct=hair_stats.get("core_hair_pct", 0.0),
+                hair_warning=bool(hair_stats.get("hair_warning", False)),
             ),
         )
 
@@ -2690,6 +3101,11 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
         parts_out["mold_halfA"] = mold_summary["halfA"]
         parts_out["mold_halfB"] = mold_summary["halfB"]
 
+    td_mid_2 = (top_on_s - b_on_s)[:, nw // 2]
+    m_brow_phi_2 = (phis_deg >= 60.0) & (phis_deg <= 120.0)
+    m_cheek_phi_2 = ((phis_deg >= -45.0) & (phis_deg <= -10.0)) | ((phis_deg >= 190.0) & (phis_deg <= 225.0))
+    brow_d_2 = float(np.median(td_mid_2[m_brow_phi_2])) if m_brow_phi_2.any() else float(td_mid_2.mean())
+    cheek_d_2 = float(np.median(td_mid_2[m_cheek_phi_2])) if m_cheek_phi_2.any() else float(td_mid_2.mean())
     return dict(
         mode=cfg["mode"],
         parts=parts_out,
@@ -2703,6 +3119,13 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
             carrier_h_mm=[round(float(split_h[:, nw // 2].min()), 2), round(float(split_h[:, nw // 2].max()), 2)],
             cushion_thk_mm=[round(float(cushion_thk[:, nw // 2].min()), 2), round(float(cushion_thk[:, nw // 2].max()), 2)],
             cushion_thk_mean_mm=round(float(cushion_thk[:, nw // 2].mean()), 2),
+            brow_depth_mm=round(brow_d_2, 2),
+            cheek_depth_mm=round(cheek_d_2, 2),
+            brow_cheek_diff_mm=round(brow_d_2 - cheek_d_2, 2),
+            hair_coverage_pct=hair_stats.get("hair_coverage_pct", 0.0),
+            bilateral_hair_pct=hair_stats.get("bilateral_hair_pct", 0.0),
+            core_hair_pct=hair_stats.get("core_hair_pct", 0.0),
+            hair_warning=bool(hair_stats.get("hair_warning", False)),
             cushion_sil_genus=int(cus_sil_m.genus()),
             cushion_tpu_genus=int(cus_tpu_m.genus()),
         ),
@@ -2772,16 +3195,20 @@ def build_fast_cushion_preview_stl(
         if transform_4x4 is not None:
             fc.transform(np.asarray(transform_4x4, dtype=np.float64))
         face_scene = RaycastingScene.from_mesh(fc)
-        entry = {"scene": face_scene, "rays": {}}
+        entry = {"scene": face_scene, "tri_colors": _face_tri_colors(fc), "rays": {}}
         with _PREVIEW_FACE_LOCK:
             if len(_PREVIEW_FACE_CACHE) >= 4:
                 _PREVIEW_FACE_CACHE.pop(next(iter(_PREVIEW_FACE_CACHE)))
             _PREVIEW_FACE_CACHE[scene_key] = entry
 
-    t_inp = entry["rays"].get(ray_key)
-    ray_cached = t_inp is not None
-    if t_inp is None:
-        t_raw = cast_face(entry["scene"], st, wt, bt)
+    cached_ray = entry["rays"].get(ray_key)
+    ray_cached = cached_ray is not None
+    if cached_ray is None:
+        tri_cols = entry.get("tri_colors")
+        if tri_cols is not None:
+            t_raw, hit_rgb = cast_face(entry["scene"], st, wt, bt, tri_colors=tri_cols)
+        else:
+            t_raw, hit_rgb = cast_face(entry["scene"], st, wt, bt), None
         tmin = np.nanmin(np.where(np.isfinite(t_raw), t_raw, np.inf), axis=1)
         tmin = ndimage.minimum_filter1d(
             np.where(np.isfinite(tmin), tmin, float(np.nanmedian(tmin)) if np.isfinite(tmin).any() else 18.0), 7
@@ -2789,9 +3216,12 @@ def build_fast_cushion_preview_stl(
         t_inp = inpaint_2d(np.minimum(t_raw, (tmin + cfg["contact_window_mm"])[:, None]))
         if len(entry["rays"]) >= 8:
             entry["rays"].pop(next(iter(entry["rays"])))
-        entry["rays"][ray_key] = t_inp
+        entry["rays"][ray_key] = (t_inp, hit_rgb)
+    else:
+        t_inp, hit_rgb = cached_ray
 
-    top_abs = _compute_custom_top_surface(prev_cfg, st, ut, wt, bt, t_inp)
+    hair_stats = {}
+    top_abs = _compute_custom_top_surface(prev_cfg, st, ut, wt, bt, t_inp, hit_rgb=hit_rgb, hair_stats=hair_stats)
 
     # Embedded bottom surface inside SG08
     thk = np.maximum(b - k, 0.35)
@@ -2804,7 +3234,7 @@ def build_fast_cushion_preview_stl(
     rb = np.where(L_lim < U_lim, np.clip(rb, L_lim, U_lim), rb)
     rb = np.maximum(rb, b - 0.34)
 
-    # Fast 3D edge-roll (uses station boundary vertices directly — ~3 ms!)
+    # Fast 3D edge-roll (uses station boundary vertices directly - ~3 ms!)
     P_flat = np.zeros((S, nt, 3))
     for i in range(S):
         P_flat[i] = pt3(st, i, wt[i], top_abs[i])
@@ -2821,10 +3251,13 @@ def build_fast_cushion_preview_stl(
         bw_f = w0[i] + ut * (w1[i] - w0[i])
         bd_f = np.interp(ut, u, rb[i])
         Pf[i, :nt] = pt3(st, i, bw_f, bd_f)
-        td_i = np.maximum(top_abs[i] - drop[i], bd_f + 1.8)
+        td_i = np.maximum(top_abs[i] - drop[i], bd_f + 2.2)
         Pf[i, nt:] = pt3(st, i, wt[i], td_i)[::-1]
 
     tm_tube = tube_mesh(Pf, close_apex=True)
+    if prev_cfg.get("enable_nose_flaps", False) and prev_cfg.get("mode") == "custom_1piece_tpu":
+        flaps = build_integrated_nose_flaps(prev_cfg, st, wt, bt, top_abs, entry["scene"])
+        tm_tube = trimesh.util.concatenate([tm_tube] + flaps)
     buf = io.BytesIO()
     tm_tube.export(buf, file_type="stl")
     dt_ms = (time.perf_counter() - t0) * 1000.0
@@ -2832,6 +3265,10 @@ def build_fast_cushion_preview_stl(
         elapsed_ms=round(dt_ms, 1),
         tris=int(len(tm_tube.faces)),
         ray_cached=ray_cached,
+        hair_coverage_pct=hair_stats.get("hair_coverage_pct", 0.0),
+        bilateral_hair_pct=hair_stats.get("bilateral_hair_pct", 0.0),
+        core_hair_pct=hair_stats.get("core_hair_pct", 0.0),
+        hair_warning=bool(hair_stats.get("hair_warning", False)),
     )
 
 

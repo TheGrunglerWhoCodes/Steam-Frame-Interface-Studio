@@ -188,14 +188,20 @@ def _render_cross_sections(out_dir: Path, primary_tm: trimesh.Trimesh,
                            dif_R: trimesh.Trimesh | None,
                            lens_L: trimesh.Trimesh,
                            lens_R: trimesh.Trimesh,
-                           title_str: str) -> Path:
-    """Render clean 3-panel engineering cross-section PNG (Brow X=0, Mid-Eye Y=0, Temple X=+58)."""
+                           title_str: str,
+                           user_ipd_mm: float = 64.0) -> Path:
+    """Render clean 3-panel engineering cross-section PNG (Brow X=0, Mid-Eye Y=0, Pupil X=+IPD/2 or LED Wing X=+56)."""
     fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=150)
     fig.patch.set_facecolor("#0f172a")
+    pupil_x = round(0.5 * float(user_ipd_mm or 64.0), 1)
+    if dif_L is not None:
+        third_slice = ("Left Temple / LED Wing (X = +56)", [56.0, 0.0, 0.0], [1.0, 0.0, 0.0], (2, 1), "Z (mm)", "Y (mm)")
+    else:
+        third_slice = (f"Left Pupil Section (X = +{pupil_x:.1f})", [pupil_x, 0.0, 0.0], [1.0, 0.0, 0.0], (2, 1), "Z (mm)", "Y (mm)")
     slices = [
         ("Center Brow Section (X = 0)", [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], (2, 1), "Z (mm)", "Y (mm)"),
         ("Horizontal Eye Section (Y = 0)", [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], (0, 2), "X (mm)", "Z (mm)"),
-        ("Left Temple / LED Wing (X = +56)", [56.0, 0.0, 0.0], [1.0, 0.0, 0.0], (2, 1), "Z (mm)", "Y (mm)"),
+        third_slice,
     ]
     layers = [
         ("Valve SG08 Plate", sg8_tm, "#94a3b8", 1.2, "--"),
@@ -467,8 +473,12 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
         fv = np.asarray(face_tm.vertices, dtype=np.float32)
 
         # Face vs Bare Valve Lenses + Nasal Eye-Tracking Modules (at user IPD)
-        lenses_both = trimesh.util.concatenate([lens_user_L, lens_user_R, ets1_user_L, ets1_user_R])
-        sd_lens = _signed_distance_aabb(lenses_both, fv, pad_mm=12.0)
+        # Evaluate each lens barrel & eye-tracking module separately and take np.minimum
+        # (never concatenate overlapping shells - avoids winding-number sign artifacts in Open3D/BVH!)
+        sd_lens = np.minimum.reduce([
+            _signed_distance_aabb(m_part, fv, pad_mm=12.0)
+            for m_part in (lens_user_L, lens_user_R, ets1_user_L, ets1_user_R)
+        ])
         min_d_lens = float(sd_lens.min())
         cur_er = float(cfg["eye_relief_mm"])
         if min_d_lens < 0.0:
@@ -492,12 +502,74 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
                 "face_vs_lenses_tight", f"Tight Face-to-Lens Clearance ({min_d_lens:.2f} mm)",
                 "warning", ["Fused Face Scan", "Valve Lenses"], None, min_d_lens,
                 f"Closest point on your face (brow/nose/lashes) is only {min_d_lens:.2f} mm from the lenses (< 2.0 mm safe margin).",
-                f"Only {short_mm:.2f} mm shy of 2.0 mm — Auto-Fix will nudge Pitch/Position or add ~+{need_mm:.1f} mm Eye Relief while preserving FOV.",
+                f"Only {short_mm:.2f} mm shy of 2.0 mm - Auto-Fix will nudge Pitch/Position or add ~+{need_mm:.1f} mm Eye Relief while preserving FOV.",
                 face_patch=(face_tm, sd_lens < 2.0),
                 autofix=dict(label=f"Auto-Fix (Eye Relief → {new_er:.1f} mm)", patch=dict(eye_relief_mm=new_er)),
             )
         else:
             add_check("face_vs_lenses", f"Face vs. Valve Lenses (@ IPD {user_ipd:.1f} mm)", f"{min_d_lens:.2f} mm clear", "pass")
+
+        # Brow vs. Cheek Ergonomic Balance & Forehead Cushion Thickness Check
+        m_metrics = manifest.get("metrics") or {}
+        brow_d = m_metrics.get("brow_depth_mm")
+        cheek_d = m_metrics.get("cheek_depth_mm")
+        if brow_d is not None and cheek_d is not None:
+            brow_d = float(brow_d)
+            cheek_d = float(cheek_d)
+            b_diff = brow_d - cheek_d
+            cur_pitch = float(cfg.get("face_pitch_deg", 0.0))
+            if brow_d < 8.5:
+                pitch_fix = round(max(-12.0, cur_pitch - 4.0), 1)
+                er_fix = _round_up_half(min(25.0, cur_er + max(1.0, 10.5 - brow_d)))
+                add_check("brow_cheek_balance", "Brow vs. Cheek Cushion Balance", f"Thin brow ({brow_d:.1f} / {cheek_d:.1f} mm)", "warn")
+                add_conflict(
+                    "thin_forehead", f"Thin Forehead Cushion ({brow_d:.1f} mm vs. {cheek_d:.1f} mm Cheek)",
+                    "warning", ["Forehead Cushion", "SG08 Mounting Plate"], None, brow_d,
+                    f"Forehead cushion thickness is only {brow_d:.1f} mm while cheeks are {cheek_d:.1f} mm - likely tilted too far forehead-forward.",
+                    "Auto-Fix will re-balance Face Pitch toward the optical sweet spot (and add Eye Relief if needed) for even brow/cheek pressure.",
+                    autofix=dict(label=f"Auto-Fix (Pitch → {pitch_fix:+.1f}°, ER → {er_fix:.1f} mm)", patch=dict(face_pitch_deg=pitch_fix, eye_relief_mm=er_fix)),
+                )
+            elif abs(b_diff) > 9.0:
+                # Positive b_diff = thick brow / thin cheek -> pitch forward (+); negative = thin brow / thick cheek -> pitch back (-)
+                delta_p = float(np.clip(b_diff * 0.65, -8.0, 8.0))
+                pitch_fix = round(float(np.clip(cur_pitch + delta_p, -12.0, 12.0)), 1)
+                add_check("brow_cheek_balance", "Brow vs. Cheek Cushion Balance", f"Uneven ({brow_d:.1f} / {cheek_d:.1f} mm)", "warn")
+                add_conflict(
+                    "brow_cheek_balance", f"Unbalanced Brow vs. Cheek Thickness ({brow_d:.1f} mm / {cheek_d:.1f} mm)",
+                    "warning", ["Forehead Cushion", "Cheek Cushion"], None, abs(b_diff),
+                    f"Brow depth ({brow_d:.1f} mm) and cheek depth ({cheek_d:.1f} mm) differ by {abs(b_diff):.1f} mm.",
+                    "Reset Face Pitch toward 0.0° (Auto Sweet Spot) or click Auto-Fix to balance forehead & cheekbone pressure.",
+                    autofix=dict(label=f"Auto-Fix (Balance Pitch → {pitch_fix:+.1f}°)", patch=dict(face_pitch_deg=pitch_fix)),
+                )
+            else:
+                add_check("brow_cheek_balance", "Brow vs. Cheek Cushion Balance", f"Brow {brow_d:.1f} / Cheek {cheek_d:.1f} mm", "pass")
+
+        # Heavy Hairline / Temple Hair Warning (advisory - recommends pulling hair back for cleaner rescan)
+        if m_metrics.get("hair_coverage_pct") is not None:
+            hair_pct = float(m_metrics.get("hair_coverage_pct") or 0.0)
+            bilat_pct = float(m_metrics.get("bilateral_hair_pct") or 0.0)
+            core_pct = float(m_metrics.get("core_hair_pct") or 0.0)
+            if bool(m_metrics.get("hair_warning", False)):
+                guard_on = bool(cfg.get("hairline_guard", True))
+                detail = (
+                    f"Detected hair across ~{hair_pct:.0f}% of the upper brow/temple contact rim"
+                    + (f" ({bilat_pct:.0f}% on both sides simultaneously)" if bilat_pct >= 12.0 else "")
+                    + (f" and {core_pct:.0f}% of the inner forehead contact band" if core_pct >= 12.0 else "")
+                    + "."
+                )
+                suggestion = (
+                    "The Hairline Guard is smoothing over it, but if possible, consider submitting another scan with your hair pulled back (headband or hair tie) for the cleanest forehead & temple fit."
+                    if guard_on else
+                    "Hairline Guard is currently OFF - turn it ON, or submit another scan with your hair pulled back (headband or hair tie) for the cleanest fit."
+                )
+                add_check("hair_coverage", "Forehead / Temple Hair Check", f"Heavy hair (~{hair_pct:.0f}%)", "warn")
+                add_conflict(
+                    "heavy_hair", f"Heavy Hair Detected on Brow / Temples (~{hair_pct:.0f}%)",
+                    "warning", ["Face Scan Hairline", "Forehead / Temple Rim"], None, hair_pct,
+                    detail, suggestion,
+                )
+            else:
+                add_check("hair_coverage", "Forehead / Temple Hair Check", "Clean" if hair_pct < 6.0 else f"Minor (~{hair_pct:.0f}%, guarded)", "pass")
 
         # Face vs AMVR Rx Inserts (only audited when AMVR Prescription Inserts checkbox is enabled!)
         if cfg.get("enable_amvr_clearance", False):
@@ -759,6 +831,10 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
         pb0 = primary_tm.bounds[0] - 5.0
         pb1 = primary_tm.bounds[1] + 5.0
         for fn, bnd, p_str in part_index:
+            # Removable soft-silicone Valve nose light blockers (NG__01 / NG__02) flex freely;
+            # exclude from rigid chassis collision audit so users can visually judge soft flap overlap.
+            if fn in ("NG__01.stl", "NG__02.stl"):
+                continue
             # Fast cached AABB reject (zero disk I/O on repeat audits!)
             if (bnd[1] < pb0).any() or (bnd[0] > pb1).any():
                 continue
@@ -790,10 +866,10 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
     # 10. Render 2D engineering cross-section PNG
     if progress_cb:
         progress_cb("Rendering engineering cross-sections & packaging ZIP bundle...", 90)
-    title_str = f"Steam Frame Generator Audit — Mode: {mode} | IPD: {user_ipd:.1f} mm | Conflicts: {len(conflicts)}"
+    title_str = f"Steam Frame Generator Audit - Mode: {mode} | IPD: {user_ipd:.1f} mm | Conflicts: {len(conflicts)}"
     lens_ets_L = trimesh.util.concatenate([lens_user_L, ets1_user_L])
     lens_ets_R = trimesh.util.concatenate([lens_user_R, ets1_user_R])
-    png_path = _render_cross_sections(out, primary_tm, cushion_tm, face_tm, sg8, dif_L, dif_R, lens_ets_L, lens_ets_R, title_str)
+    png_path = _render_cross_sections(out, primary_tm, cushion_tm, face_tm, sg8, dif_L, dif_R, lens_ets_L, lens_ets_R, title_str, user_ipd_mm=user_ipd)
 
     # Summary status
     n_err = sum(1 for c in conflicts if c["severity"] == "error")
@@ -818,7 +894,7 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
     flat_face = bool(cfg.get("flat_print_face", False))
     brow_fastener_lbl = "M2 self-tapping pilot" if cfg.get("brow_fastener") == "selftap" else "M2x2 brass heat-set inserts"
     readme_lines = [
-        "Steam Frame Ambilight Pro — Generated Facial Interface Bundle",
+        "Steam Frame Ambilight Pro - Generated Facial Interface Bundle",
         "=" * 62,
         f"Mode:               {mode}",
         f"Print Target:       {cfg['print_target']}",
@@ -901,6 +977,16 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
                     zf.write(str(fp), arcname=f"tundra_brow_mount/{fn}")
                     readme_lines.append(f"  - tundra_brow_mount/{fn}")
 
+        readme_lines.extend([
+            "",
+            "RECOMMENDED SLICING & ASSEMBLY SETTINGS:",
+            "  1. Wall Generator: MUST use ARACHNE (prevents gaps/delamination in thin contoured walls).",
+            "  2. Layer Height:   0.16 mm or finer (e.g. 0.16 mm or 0.12 mm) for smooth facial curves & magnet ceilings.",
+            "  3. Supports:       TURNED ON (Tree / Organic supports recommended under magnet overhangs & brow cutouts).",
+            "  4. TPU Magnets:    For wearable TPU gaskets, glue magnets with a FLEXIBLE adhesive (e.g. Shoe Goo, E6000,",
+            "                     or flexible polyurethane/silicone glue). Rigid superglue works for quick fit-testing,",
+            "                     but TPU flex during normal wear will eventually cause rigid glue joints to pop out.",
+        ])
         zf.writestr("README_BUILD.txt", "\n".join(readme_lines) + "\n")
 
     audit_report["zip_bundle"] = zip_path.name
@@ -937,33 +1023,34 @@ def solve_verified_autofix(job_dir: str | Path, conflict_ids: list[str] | None =
     predicted: dict = {}
     verified = True
 
-    # ---- 1. Real 3D Face Alignment Solver (face_vs_lenses / face_vs_amvr / face_vs_led_wings) ----
-    face_conflict_ids = {"face_vs_lenses", "face_vs_lenses_tight", "face_vs_amvr", "face_vs_led_wings"}
+    # ---- 1. Real 3D Face Alignment Solver (face_vs_lenses / face_vs_amvr / face_vs_led_wings / brow_cheek_balance) ----
+    face_conflict_ids = {"face_vs_lenses", "face_vs_lenses_tight", "face_vs_amvr", "face_vs_led_wings", "thin_forehead", "brow_cheek_balance"}
     need_face_solve = bool(target_ids & face_conflict_ids)
     placed_ply = jdir / "placed_face.ply"
     if need_face_solve and placed_ply.exists():
+        from .face_fusion import LENS_PLANE_Z, OPT_Y, _eval_brow_cheek_depths
         f_m = read_mesh(placed_ply)
         V_full = f_m.vertices
         # Focus fast search on anterior eye/nose/brow/cheek ROI near lenses + closest critical peaks!
-        roi_mask = (np.abs(V_full[:, 0]) < 78.0) & (V_full[:, 1] > -42.0) & (V_full[:, 1] < 48.0) & (V_full[:, 2] > -45.0)
+        roi_mask = (np.abs(V_full[:, 0]) < 78.0) & (V_full[:, 1] > -48.0) & (V_full[:, 1] < 54.0) & (V_full[:, 2] > -45.0)
         V_roi = V_full[roi_mask] if roi_mask.sum() > 200 else V_full
-        step = max(len(V_roi) // 1200, 1)
+        step = max(len(V_roi) // 1600, 1)
         V_sub = V_roi[::step]
 
-        # Build exact RaycastingScenes for active obstacles (lenses + nasal eye-tracking camera modules)
+        # Build per-part RaycastingScenes + AABB guards for active obstacles (never concatenate overlapping shells!)
         l_L, a_L, e1_L, _, _ = shift_lens_assembly(user_ipd, vc["core"])
         l_R = l_L.copy(); l_R.vertices[:, 0] *= -1.0; l_R.faces = l_R.faces[:, [0, 2, 1]]
         e1_R = e1_L.copy(); e1_R.vertices[:, 0] *= -1.0; e1_R.faces = e1_R.faces[:, [0, 2, 1]]
-        sc_lens = _build_sc(trimesh.util.concatenate([l_L, l_R, e1_L, e1_R]))
+        lens_parts = [(m_p, _build_sc(m_p), m_p.bounds[0] - 12.0, m_p.bounds[1] + 12.0) for m_p in (l_L, l_R, e1_L, e1_R)]
 
         need_amvr = bool(cfg.get("enable_amvr_clearance", False) or ("face_vs_amvr" in target_ids))
-        sc_amvr = None
+        amvr_parts = []
         if need_amvr:
             a_R = a_L.copy(); a_R.vertices[:, 0] *= -1.0; a_R.faces = a_R.faces[:, [0, 2, 1]]
-            sc_amvr = _build_sc(trimesh.util.concatenate([a_L, a_R]))
+            amvr_parts = [(m_p, _build_sc(m_p), m_p.bounds[0] - 12.0, m_p.bounds[1] + 12.0) for m_p in (a_L, a_R)]
 
         need_wings = bool(cfg.get("enable_led_cradles", False) or ("face_vs_led_wings" in target_ids))
-        sc_wings = None
+        wings_parts = []
         if need_wings:
             w_dz = float(cfg.get("wing_z_shift_mm", 0.0))
             dL = trimesh.load(str(resolve_locked_asset("diffuser_left_sls_pa12.stl")), process=True)
@@ -971,24 +1058,34 @@ def solve_verified_autofix(job_dir: str | Path, conflict_ids: list[str] | None =
             if w_dz != 0.0:
                 dL.apply_translation([0.0, 0.0, -w_dz])
                 dR.apply_translation([0.0, 0.0, -w_dz])
-            sc_wings = _build_sc(trimesh.util.concatenate([dL, dR]))
+            wings_parts = [(m_p, _build_sc(m_p), m_p.bounds[0] - 12.0, m_p.bounds[1] + 12.0) for m_p in (dL, dR)]
+
+        def _min_sd_parts(parts_list, Vt):
+            best_d = 99.0
+            for _, sc, b0, b1 in parts_list:
+                m = np.all((Vt >= b0) & (Vt <= b1), axis=1)
+                if m.any():
+                    d = float(sc.compute_signed_distance(Vt[m]).min())
+                    if d < best_d:
+                        best_d = d
+            return best_d
 
         # Importance-sample the closest 350 vertices to active obstacles so sharp nose/brow peaks
         # are ALWAYS represented during the grid search (preventing post-search ER bloat!)
-        sd0 = sc_lens.compute_signed_distance(V_roi.astype(np.float32))
-        if sc_amvr is not None:
-            sd0 = np.minimum(sd0, sc_amvr.compute_signed_distance(V_roi.astype(np.float32)))
-        if sc_wings is not None:
-            sd0 = np.minimum(sd0, sc_wings.compute_signed_distance(V_roi.astype(np.float32)))
+        sd0 = np.minimum.reduce([_signed_distance_aabb(m_p, V_roi, pad_mm=12.0) for m_p, _, _, _ in lens_parts])
+        if amvr_parts:
+            sd0 = np.minimum(sd0, np.minimum.reduce([_signed_distance_aabb(m_p, V_roi, pad_mm=12.0) for m_p, _, _, _ in amvr_parts]))
+        if wings_parts:
+            sd0 = np.minimum(sd0, np.minimum.reduce([_signed_distance_aabb(m_p, V_roi, pad_mm=12.0) for m_p, _, _, _ in wings_parts]))
         k_near = min(350, len(V_roi))
         near_idx = np.argpartition(sd0, k_near - 1)[:k_near]
         V_sub = np.vstack([V_sub, V_roi[near_idx]])
 
         cur_er = float(cfg.get("eye_relief_mm", 16.5))
-        cur_pitch = float(cfg.get("face_pitch_deg", 5.0))
+        cur_pitch = float(cfg.get("face_pitch_deg", 0.0))
         cur_shift = [float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0])]
         # Current pupil midpoint pivot in headset coords
-        piv = np.array([cur_shift[0], -0.92 + cur_shift[1], 3.0408 - cur_er + cur_shift[2]], dtype=np.float64)
+        piv = np.array([cur_shift[0], OPT_Y + cur_shift[1], LENS_PLANE_Z - cur_er + cur_shift[2]], dtype=np.float64)
 
         # Check if nose tip is significantly off-center sideways (causes asymmetric lens grazing!)
         fp_path = jdir / "face_placement.json"
@@ -1015,10 +1112,11 @@ def solve_verified_autofix(job_dir: str | Path, conflict_ids: list[str] | None =
 
         def eval_pose(V, d_er, d_pitch_deg, d_x, d_y):
             Vt = transform_pts(V, d_er, d_pitch_deg, d_x, d_y)
-            dl = float(sc_lens.compute_signed_distance(Vt).min())
-            da = float(sc_amvr.compute_signed_distance(Vt).min()) if sc_amvr is not None else 99.0
-            dw = float(sc_wings.compute_signed_distance(Vt).min()) if sc_wings is not None else 99.0
-            return dl, da, dw
+            dl = _min_sd_parts(lens_parts, Vt)
+            da = _min_sd_parts(amvr_parts, Vt) if amvr_parts else 99.0
+            dw = _min_sd_parts(wings_parts, Vt) if wings_parts else 99.0
+            db, dc, _ = _eval_brow_cheek_depths(Vt.astype(np.float64), half_ipd=0.5 * user_ipd)
+            return dl, da, dw, db, dc
 
         req_l = 2.15
         req_a = 1.55 if need_amvr else -99.0
@@ -1029,33 +1127,45 @@ def solve_verified_autofix(job_dir: str | Path, conflict_ids: list[str] | None =
         best_fallback = None
         best_fb_score = -1e9
 
-        # FOV-First ergonomic search with branch-and-bound pruning: strongly prefer comfortable pitch & Y
-        # alignment over pushing Eye Relief backward (saving FOV!), and allow pulling ER closer if pitching clears!
+        # Sweet-spot-preserving ergonomic search: keep forehead & cheeks balanced (never crush brow thin!)
+        # while minimizing extra Eye Relief to preserve FOV.
         for d_x in dx_cands:
-            for d_pitch in (0.0, 2.0, -2.0, 4.0, -4.0, 6.0, -6.0, 8.0, -8.0, 10.0, -10.0):
+            for d_pitch in (0.0, -2.0, 2.0, -4.0, 4.0, -6.0, 6.0, -8.0, 8.0, -10.0, 10.0):
                 new_pitch = cur_pitch + d_pitch
-                if new_pitch < -5.0 or new_pitch > 15.0:
+                if new_pitch < -12.0 or new_pitch > 12.0:
                     continue
                 for d_y in (0.0, -2.0, 2.0, -4.0, 4.0):
                     new_y = cur_shift[1] + d_y
                     if new_y < -10.0 or new_y > 10.0:
                         continue
-                    for d_er in (0.0, -1.0, -2.0, -3.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.5, 7.0, 9.0):
+                    for d_er in (0.0, -1.0, -2.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.5, 7.0, 9.0):
                         new_er = cur_er + d_er
                         if new_er < 11.0 or new_er > 25.0:
                             continue
-                        # Heavily penalize extra Eye Relief (+2.8/mm) so solver pitches/aligns first!
-                        er_cost = 2.8 * max(d_er, 0.0) + 0.35 * max(-d_er, 0.0) + 0.30 * max(new_er - 17.5, 0.0)
-                        cost = er_cost + 0.18 * abs(d_pitch) + 0.35 * abs(d_y) + 0.20 * abs(d_x)
-                        if best_sol is not None and cost >= best_cost:
+                        er_cost = 2.2 * max(d_er, 0.0) + 0.35 * max(-d_er, 0.0) + 0.30 * max(new_er - 17.5, 0.0)
+                        base_cost = er_cost + 0.30 * abs(new_pitch) + 0.35 * abs(d_y) + 0.20 * abs(d_x)
+                        if best_sol is not None and base_cost >= best_cost:
                             continue
-                        dl, da, dw = eval_pose(V_sub, d_er, d_pitch, d_x, d_y)
+                        dl, da, dw, db, dc = eval_pose(V_sub, d_er, d_pitch, d_x, d_y)
+                        bal_pen = 0.0
+                        brow_ok = True
+                        if np.isfinite(db) and np.isfinite(dc):
+                            bal_pen = 0.45 * abs((db - dc) - (-1.0))
+                            if db < 9.5:
+                                bal_pen += 6.0 * (9.5 - db)
+                                brow_ok = False
+                            if dc < 9.5:
+                                bal_pen += 6.0 * (9.5 - dc)
+                                brow_ok = False
+                            if abs(db - dc) > 8.5:
+                                brow_ok = False
+                        cost = base_cost + bal_pen
                         min_margin = min(dl - req_l, (da - req_a) if need_amvr else 99.0, (dw - req_w) if need_wings else 99.0)
-                        if min_margin >= 0.0 and cost < best_cost:
+                        if min_margin >= 0.0 and brow_ok and cost < best_cost:
                             best_cost = cost
                             best_sol = (d_er, d_pitch, d_x, d_y, dl, da, dw)
                         elif best_sol is None:
-                            fb_score = min(min_margin, 0.0) - 0.08 * max(d_er, 0.0) - 0.01 * abs(d_pitch)
+                            fb_score = min(min_margin, 0.0) - 0.12 * bal_pen - 0.08 * max(d_er, 0.0)
                             if fb_score > best_fb_score:
                                 best_fb_score = fb_score
                                 best_fallback = (d_er, d_pitch, d_x, d_y, dl, da, dw)
@@ -1064,10 +1174,10 @@ def solve_verified_autofix(job_dir: str | Path, conflict_ids: list[str] | None =
         if chosen is not None:
             d_er, d_pitch, d_x, d_y, _, _, _ = chosen
             # Verify on 100% of full-res face vertices with minimal 0.5 mm fine steps
-            dl, da, dw = eval_pose(V_full, d_er, d_pitch, d_x, d_y)
+            dl, da, dw, _, _ = eval_pose(V_full, d_er, d_pitch, d_x, d_y)
             while (dl < 2.05 or (need_amvr and da < 1.50) or (need_wings and dw < 1.55)) and (cur_er + d_er + 0.5 <= 25.0):
                 d_er += 0.5
-                dl, da, dw = eval_pose(V_full, d_er, d_pitch, d_x, d_y)
+                dl, da, dw, _, _ = eval_pose(V_full, d_er, d_pitch, d_x, d_y)
 
             new_er = round(min(25.0, cur_er + d_er), 1)
             new_pitch = round(cur_pitch + d_pitch, 1)
@@ -1135,4 +1245,132 @@ def solve_verified_autofix(job_dir: str | Path, conflict_ids: list[str] | None =
 
     summary = " | ".join(notes) if notes else "Applied geometry fix"
     return dict(patch=patch, summary=summary, verified=verified, predicted_clearances=predicted)
+
+
+def solve_tight_eye_relief(fused_mesh_path: str | Path,
+                           pupil_L, pupil_R, nose_tip,
+                           cfg: dict,
+                           valve_cad_override: str | Path | None = None) -> dict:
+    """Find the minimum (tightest / max-FOV) Eye Relief (0.5 mm steps) that stays strictly outside
+    all collision & tight-clearance warnings without disturbing the wearer's optical sweet spot.
+    """
+    from .face_fusion import _eval_brow_cheek_depths, compute_headset_transform
+
+    vc = resolve_valve_cad(valve_cad_override)
+    known_ipd = cfg.get("photogrammetry_known_ipd_mm") if cfg.get("photogrammetry_ipd_scale") else None
+    base_pitch = float(cfg.get("base_pitch_deg", 0.0))
+    face_pitch = float(cfg.get("face_pitch_deg", 0.0))
+    shift_xyz = tuple(float(x) for x in cfg.get("shift_xyz", [0.0, 0.0, 0.0]))
+    user_ipd = float(cfg.get("ipd_mm", 64.0))
+
+    # Place face once at ER = 0.0; changing ER is an exact -ER translation along Z!
+    T0, info0 = compute_headset_transform(
+        pupil_L, pupil_R, nose_tip,
+        eye_relief_mm=0.0,
+        face_pitch_deg=face_pitch,
+        shift_xyz=shift_xyz,
+        known_ipd_mm=float(known_ipd) if known_ipd else None,
+        base_pitch_deg=base_pitch,
+    )
+    if not cfg.get("ipd_mm"):
+        user_ipd = float(np.clip(round(float(info0["measured_ipd_mm"]) * 2.0) / 2.0, 58.0, 72.0))
+
+    m = read_mesh(fused_mesh_path)
+    V0_full = (T0[:3, :3] @ m.vertices.T).T + T0[:3, 3]
+    # Keep front facial region for fast exact checks
+    m_front = (np.abs(V0_full[:, 0]) <= 78.0) & (V0_full[:, 1] >= -54.0) & (V0_full[:, 1] <= 58.0)
+    V0 = V0_full[m_front] if m_front.sum() > 200 else V0_full
+
+    # Build per-part obstacle RaycastingScenes (exact same meshes & thresholds as run_full_audit!)
+    l_L, a_L, e1_L, _, _ = shift_lens_assembly(user_ipd, vc["core"])
+    l_R = l_L.copy(); l_R.vertices[:, 0] *= -1.0; l_R.faces = l_R.faces[:, [0, 2, 1]]
+    e1_R = e1_L.copy(); e1_R.vertices[:, 0] *= -1.0; e1_R.faces = e1_R.faces[:, [0, 2, 1]]
+    lens_parts = [(m_p, _build_sc(m_p), m_p.bounds[0] - 12.0, m_p.bounds[1] + 12.0) for m_p in (l_L, l_R, e1_L, e1_R)]
+
+    amvr_parts = []
+    if cfg.get("enable_amvr_clearance", False):
+        a_R = a_L.copy(); a_R.vertices[:, 0] *= -1.0; a_R.faces = a_R.faces[:, [0, 2, 1]]
+        amvr_parts = [(m_p, _build_sc(m_p), m_p.bounds[0] - 12.0, m_p.bounds[1] + 12.0) for m_p in (a_L, a_R)]
+
+    wings_parts = []
+    if cfg.get("enable_led_cradles", False):
+        w_dz = float(cfg.get("wing_z_shift_mm", 0.0))
+        dL_p = resolve_locked_asset("diffuser_left_sls_pa12.stl")
+        dR_p = resolve_locked_asset("diffuser_right_sls_pa12.stl")
+        if dL_p and dR_p and dL_p.exists() and dR_p.exists():
+            dL = trimesh.load(str(dL_p), process=True)
+            dR = trimesh.load(str(dR_p), process=True)
+            if w_dz != 0.0:
+                dL.apply_translation([0.0, 0.0, -w_dz])
+                dR.apply_translation([0.0, 0.0, -w_dz])
+            wings_parts = [(m_p, _build_sc(m_p), m_p.bounds[0] - 12.0, m_p.bounds[1] + 12.0) for m_p in (dL, dR)]
+
+    # Subsample once for fast brow/cheek check; use full anterior mesh for exact lens clearance
+    stride_bc = max(1, len(V0) // 4000)
+    V0_bc = V0[::stride_bc]
+
+    def _min_sd_parts(parts_list, Vt32):
+        best_d = 99.0
+        for _, sc, b0, b1 in parts_list:
+            msk = np.all((Vt32 >= b0) & (Vt32 <= b1), axis=1)
+            if msk.any():
+                d = float(sc.compute_signed_distance(Vt32[msk]).min())
+                if d < best_d:
+                    best_d = d
+        return best_d
+
+    def _eval_er(er_mm: float):
+        Vt = V0.copy()
+        Vt[:, 2] -= er_mm
+        Vt32 = Vt.astype(np.float32)
+        dl = _min_sd_parts(lens_parts, Vt32)
+        da = _min_sd_parts(amvr_parts, Vt32) if amvr_parts else 99.0
+        dw = _min_sd_parts(wings_parts, Vt32) if wings_parts else 99.0
+        Vbc = V0_bc.copy()
+        Vbc[:, 2] -= er_mm
+        db, dc, _ = _eval_brow_cheek_depths(Vbc, half_ipd=0.5 * user_ipd)
+        ok_lens = dl >= 2.15
+        ok_amvr = (not amvr_parts) or (da >= 1.60)
+        ok_wings = (not wings_parts) or (dw >= 1.65)
+        ok_brow = (not np.isfinite(db)) or (db >= 9.0)
+        ok_cheek = (not np.isfinite(dc)) or (dc >= 9.0)
+        ok = ok_lens and ok_amvr and ok_wings and ok_brow and ok_cheek
+        return ok, dl, da, dw, db, dc
+
+    # Binary search minimum warning-free Eye Relief in [8.0, 25.0] mm (8 iterations -> ~0.07 mm resolution)
+    lo, hi = 8.0, 25.0
+    for _ in range(8):
+        mid_er = 0.5 * (lo + hi)
+        ok_m, *_ = _eval_er(mid_er)
+        if ok_m:
+            hi = mid_er
+        else:
+            lo = mid_er
+
+    # Snap UP to nearest 0.5 mm slider step and confirm warning-free
+    er_snapped = float(np.clip(math.ceil(hi * 2.0) / 2.0, 8.0, 25.0))
+    ok, dl, da, dw, db, dc = _eval_er(er_snapped)
+    while not ok and er_snapped < 25.0:
+        er_snapped = round(min(25.0, er_snapped + 0.5), 1)
+        ok, dl, da, dw, db, dc = _eval_er(er_snapped)
+
+    # Identify which constraint set the tightest limit
+    bottleneck = "Valve Lenses / Eye-Tracking Pods"
+    if amvr_parts and (da - 1.60) < (dl - 2.15):
+        bottleneck = "AMVR Prescription Insert V1"
+    elif wings_parts and (dw - 1.65) < (dl - 2.15):
+        bottleneck = "Ambilight LED Diffusers"
+    elif np.isfinite(db) and (db - 9.0) < (dl - 2.15):
+        bottleneck = "Minimum Forehead Cushion Thickness"
+
+    return dict(
+        eye_relief_mm=round(er_snapped, 1),
+        lens_clear_mm=round(dl, 2),
+        amvr_clear_mm=round(da, 2) if amvr_parts else None,
+        brow_depth_mm=round(db, 2) if np.isfinite(db) else None,
+        cheek_depth_mm=round(dc, 2) if np.isfinite(dc) else None,
+        bottleneck=bottleneck,
+        warning_free=bool(ok),
+    )
+
 

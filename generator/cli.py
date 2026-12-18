@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless CLI for Steam Frame Ambilight Pro — Custom & Generic Facial Interface Generator.
+"""Headless CLI for Steam Frame Ambilight Pro - Custom & Generic Facial Interface Generator.
 
 Examples:
   # 1. Custom face-fitted 2-piece gasket averaging 2 iPhone scans (all hardware features enabled):
@@ -27,7 +27,7 @@ from .verify import audit_and_package
 
 
 def main():
-    p = argparse.ArgumentParser(description="Steam Frame Ambilight Pro — Custom & Generic Facial Interface Generator CLI")
+    p = argparse.ArgumentParser(description="Steam Frame Ambilight Pro - Custom & Generic Facial Interface Generator CLI")
     p.add_argument("--mode", choices=["custom_face", "custom_1piece_tpu", "stock_spacer", "stock_2piece"], default="stock_spacer")
     p.add_argument("--config", type=Path, default=None, help="Optional JSON config file to start from")
     p.add_argument("--out-dir", type=Path, required=True, help="Output directory for STLs, audit & ZIP")
@@ -115,6 +115,9 @@ def main():
         frep = fuse_face_scans(args.scans, fdir, unit_mode=args.unit_mode, orientation=args.orientation,
                                progress_cb=lambda s, pct: print(f"  ({pct:3d}%) {s}"))
         lm = frep["landmarks_auto"]
+        ss = frep.get("sweet_spot_auto") or {}
+        base_pitch = float(ss.get("base_pitch_deg", 0.0))
+        cfg["base_pitch_deg"] = base_pitch
         placed_face = out_dir / "placed_face.ply"
         pinfo = place_face_in_headset(
             frep["fused_mesh"], placed_face,
@@ -122,10 +125,11 @@ def main():
             eye_relief_mm=float(cfg["eye_relief_mm"]),
             face_pitch_deg=float(cfg["face_pitch_deg"]),
             shift_xyz=tuple(cfg["shift_xyz"]),
+            base_pitch_deg=base_pitch,
         )
         if args.ipd is None:
             cfg["ipd_mm"] = float(min(72.0, max(58.0, pinfo["measured_ipd_mm"])))
-        print(f"  Placed face: IPD={pinfo['measured_ipd_mm']} mm, nose_to_lens={pinfo['nose_to_lens_plane_mm']} mm")
+        print(f"  Placed face: IPD={pinfo['measured_ipd_mm']} mm, auto_pitch={base_pitch:+.1f} deg, nose_to_lens={pinfo['nose_to_lens_plane_mm']} mm")
         # Also create preview mesh for web UI inspection
         place_face_in_headset(
             frep["preview_mesh"], out_dir / "placed_face_preview.ply",
@@ -133,6 +137,7 @@ def main():
             eye_relief_mm=float(cfg["eye_relief_mm"]),
             face_pitch_deg=float(cfg["face_pitch_deg"]),
             shift_xyz=tuple(cfg["shift_xyz"]),
+            base_pitch_deg=base_pitch,
         )
 
     print(f"[2/3] Generating CAD geometry ({cfg['mode']})...")

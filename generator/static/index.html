@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
-  <title>Steam Frame Interface Studio — Custom &amp; Generic Generator</title>
+  <title>Steam Frame Interface Studio - Custom &amp; Generic Generator</title>
   <link rel="stylesheet" href="./static/styles.css" />
 </head>
 <body>
@@ -122,10 +122,10 @@
         </div>
       </div>
 
-      <!-- STEP 2: FACE SCAN & LANDMARKS (Only for Custom 1-Piece TPU & Custom 2-Piece) -->
+      <!-- STEP 2: FACE SCAN UPLOAD (Only for Custom 1-Piece TPU & Custom 2-Piece) -->
       <div class="section" id="secFaceScan" data-step-card data-step-key="scan">
         <div class="section-head">
-          <div class="section-title"><span class="step-num">2</span> Face Scan &amp; Landmarks</div>
+          <div class="section-title"><span class="step-num">2</span> Face Scan Upload</div>
           <div class="step-head-right">
             <span class="step-chip" id="chipStepScan">No scan yet</span>
             <span class="step-chev">▼</span>
@@ -142,10 +142,21 @@
               Accepted filetypes: <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b>
             </div>
             <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">
-              Max upload: <b>up to 20 scans</b> (<b>500 MB</b> total, <b>150 MB</b>/file — auto-compressed 1-by-1)
+              Max upload: <b>up to 20 scans</b> (<b>500 MB</b> total, <b>150 MB</b>/file • auto-compressed 1-by-1)
             </div>
             <div class="file-list" id="scanFileList">No scans selected</div>
             <input type="file" id="scanFileInput" multiple accept=".ply,.obj,.stl,.glb,.gltf" class="hidden" />
+          </div>
+
+          <!-- Scan Source Mode: Android / Photogrammetry Scale (changes Step 3 options) -->
+          <div class="photogrammetry-box" style="margin-top:8px;">
+            <label class="toggle-row" style="margin-bottom:0; padding:7px 8px;">
+              <input type="checkbox" id="optPhotogrammetryScale" />
+              <div>
+                <div class="t-label">Android / Photogrammetry Scan <span class="beta-tag">(beta)</span></div>
+                <div class="t-desc">Using a photogrammetry app (KIRI Engine, RealityScan, Polycam Photo Mode) instead of iPhone TrueDepth? Step 3 will calibrate scale using your exact known IPD.</div>
+              </div>
+            </label>
           </div>
 
           <details class="sub-details">
@@ -183,69 +194,119 @@
           </details>
 
           <button class="btn btn-primary" id="btnFuseScans" style="width:100%; margin-top:7px;" disabled>
-            Fuse &amp; Average Scan(s)
+            Prepare Facial Scan(s)
           </button>
 
-          <!-- Appears once fused -->
-          <div id="fusionStats" class="hidden sub-group">
-            <div class="pill-metric" style="margin-bottom:7px;">
-              <span>Scan Alignment</span><b id="statIcp">—</b>
+          <div id="scanAlignStatus" class="hidden" style="margin-top:8px;">
+            <div class="pill-metric">
+              <span>Scan Alignment</span><b id="statIcp">-</b>
+            </div>
+          </div>
+
+          <div class="step-footer-nav">
+            <button type="button" class="btn-step-next" id="btnScanContinue" data-step-next disabled title="Fuse your face scan first to continue (you can still click any step header to inspect options)">Continue to Landmarks →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: LANDMARKS & IPD VERIFICATION (Only for Custom 1-Piece TPU & Custom 2-Piece) -->
+      <div class="section" id="secLandmarks" data-step-card data-step-key="landmarks">
+        <div class="section-head">
+          <div class="section-title"><span class="step-num">3</span> Landmarks &amp; IPD Check</div>
+          <div class="step-head-right">
+            <span class="step-chip" id="chipStepLandmarks">Upload scan first</span>
+            <span class="step-chev">▼</span>
+          </div>
+        </div>
+        <div class="step-body">
+          <!-- Shown before a scan has been fused -->
+          <div id="landmarksNeedScan" style="font-size:11.5px; color:var(--muted); line-height:1.5; padding:4px 0;">
+            Upload and fuse your 3D face scan in <b>Step 2</b> first so you can place and verify your pupil &amp; nose landmarks here.
+            <div style="margin-top:8px;">
+              <button type="button" class="btn btn-sm" id="btnBackToScan">← Go to Step 2: Face Scan Upload</button>
+            </div>
+          </div>
+
+          <!-- Appears once fused: focused landmark & IPD verification workspace -->
+          <div id="fusionStats" class="hidden">
+            <div class="landmark-verify-banner" id="landmarkStdPrompt">
+              <div class="lv-title">⚠ Required: Verify Your Pupils &amp; IPD</div>
+              <div class="lv-desc">
+                Auto-placement is only a starting guess and can be off by several millimeters. Click <b>L Pupil</b>, <b>R Pupil</b>, or <b>Nose Tip</b> below and click directly on your 3D face until every dot sits dead-center and the <b>Detected IPD</b> below matches your real IPD.
+              </div>
             </div>
 
-            <div class="sub-label">Verify Landmarks (Click on 3D Face)</div>
-            <div class="row-3" style="margin-bottom:7px;">
+            <div class="landmark-verify-banner photo hidden" id="landmarkPhotoPrompt">
+              <div class="lv-title">⚠ Required (Photogrammetry Mode): Place Pupils + Enter Known IPD</div>
+              <div class="lv-desc">
+                Photogrammetry meshes do not include true millimeter scale. Place <b>L Pupil</b>, <b>R Pupil</b>, and <b>Nose Tip</b> directly on your 3D face, then enter your exact measured IPD below so your print comes out the right size.
+              </div>
+            </div>
+
+            <div class="sub-label" style="margin-top:8px;">1. Click a button, then click directly on your 3D face</div>
+            <div class="row-3" style="margin-bottom:9px;">
               <button class="btn btn-sm btn-pick" data-pick="pupil_L"><span class="dot-pL">●</span> L Pupil</button>
               <button class="btn btn-sm btn-pick" data-pick="pupil_R"><span class="dot-pR">●</span> R Pupil</button>
               <button class="btn btn-sm btn-pick" data-pick="nose_tip"><span class="dot-nose">●</span> Nose Tip</button>
             </div>
-            <div class="row-2">
-              <div class="pill-metric"><span>IPD</span><b id="statIpd">—</b></div>
-              <div class="pill-metric"><span>Nose → Lens</span><b id="statNose">—</b></div>
+
+            <!-- Photogrammetry Mode Known-IPD Scale Box (shown ONLY when Android / Photogrammetry is checked in Step 2) -->
+            <div id="wrapPhotogrammetryIpd" class="photogrammetry-box hidden" style="margin-bottom:9px;">
+              <div class="row-2" style="align-items:end;">
+                <div class="field" style="margin-bottom:0;">
+                  <label>Known Real IPD (mm)</label>
+                  <input type="number" id="knownIpdMm" value="64.0" step="0.5" min="50.0" max="78.0" />
+                </div>
+                <div class="pill-metric" style="height:30px;">
+                  <span>Scale Factor</span><b id="statIpdScale">×1.000</b>
+                </div>
+              </div>
+              <div class="photo-ipd-warn">
+                ⚠ <b>Known IPD controls print scale:</b> confirm both L/R pupil dots sit dead-center on your pupils above and enter your exact real IPD.
+              </div>
             </div>
+
+            <div class="sub-label" id="lblIpdCheckStep">2. Confirm Detected IPD matches your face</div>
+            <div class="ipd-hero-metric" style="margin-bottom:7px;">
+              <div>
+                <span class="ih-label" id="lblDetectedIpdTitle">Detected IPD</span>
+                <span class="ih-sub" id="lblDetectedIpdSub">Should match your real IPD within ~1–2 mm</span>
+              </div>
+              <b class="ih-val" id="statIpd">-</b>
+            </div>
+
+            <div class="row-2">
+              <div class="pill-metric"><span>Nose → Lens</span><b id="statNose">-</b></div>
+              <div class="pill-metric" title="Auto-leveled to Valve's optical sweet spot so forehead & cheek cushions stay evenly balanced regardless of phone scan angle.">
+                <span>Brow / Cheek</span><b id="statSweetSpot">-</b>
+              </div>
+            </div>
+
             <div class="field" style="margin-top:9px;">
               <label>Headset Lens IPD Preview <span class="val" id="valIpdAudit">64.0 mm</span></label>
               <input type="range" id="ipdAudit" min="58.0" max="72.0" step="0.5" value="64.0" />
             </div>
 
-            <!-- Android / Photogrammetry Known-IPD Scale Calibration (beta) -->
-            <div class="photogrammetry-box">
-              <label class="toggle-row" style="margin-bottom:0; padding:7px 8px;">
-                <input type="checkbox" id="optPhotogrammetryScale" />
-                <div>
-                  <div class="t-label">Android / Photogrammetry Scale <span class="beta-tag">(beta)</span></div>
-                  <div class="t-desc">Rescale uncalibrated photogrammetry scans using your exact known IPD.</div>
-                </div>
-              </label>
-              <div id="wrapPhotogrammetryIpd" class="hidden" style="margin-top:7px;">
-                <div class="row-2" style="align-items:end;">
-                  <div class="field" style="margin-bottom:0;">
-                    <label>Known Real IPD (mm)</label>
-                    <input type="number" id="knownIpdMm" value="64.0" step="0.5" min="50.0" max="78.0" />
-                  </div>
-                  <div class="pill-metric" style="height:30px;">
-                    <span>Scale</span><b id="statIpdScale">×1.000</b>
-                  </div>
-                </div>
-                <div class="photo-ipd-warn">
-                  ⚠ <b>Known IPD is critical for scale:</b> verify both L/R Pupil dots directly on your pupils above and enter your exact real IPD so the print matches true millimeters.
-                </div>
-              </div>
-            </div>
+            <label class="landmark-verify-check" id="wrapLandmarksVerified">
+              <input type="checkbox" id="optLandmarksVerified" />
+              <span id="lblLandmarksVerified">I verified all 3 landmark dots on my face and confirmed the IPD looks right.</span>
+            </label>
+
             <div style="font-size:10.5px; color:var(--muted); margin-top:7px;">
               Fine-tune face position, smoothing &amp; snugness in the <b>Live Cushion Tuner</b> once generated.
             </div>
           </div>
 
           <div class="step-footer-nav">
-            <button type="button" class="btn-step-next" id="btnScanContinue" data-step-next disabled title="Fuse your face scan first to continue (you can still click any step header to inspect options)">Continue →</button>
+            <button type="button" class="btn-step-next" id="btnLandmarksContinue" data-step-next disabled title="Verify your landmarks and check the confirmation box above to continue">Continue →</button>
           </div>
         </div>
       </div>
 
-      <!-- STEP 3: OPTIONAL AMBILIGHT PRO ADD-ONS -->
+      <!-- STEP 4: OPTIONAL ADD-ONS -->
       <div class="section" id="secAddons" data-step-card data-step-key="addons">
         <div class="section-head">
-          <div class="section-title"><span class="step-num">3</span> Optional Add-Ons</div>
+          <div class="section-title"><span class="step-num">4</span> Optional Add-Ons</div>
           <div class="step-head-right">
             <span class="step-chip" id="chipStepAddons">None</span>
             <span class="step-chev">▼</span>
@@ -270,7 +331,7 @@
             <input type="checkbox" id="optEnableAmbilight" disabled />
             <div>
               <div class="t-label">Ambilight Pro Hardware <span class="beta-tag">(coming soon)</span></div>
-              <div class="t-desc">Hardware is currently in development — LED array cradles, wire routing channels, and Forehead Pod mount coming soon. Reach out for more info!</div>
+              <div class="t-desc">Hardware is currently in development, come back later for a hotswappable ambilight mod project that gives you a faux increase to your FOV using a custom LED array.</div>
             </div>
           </label>
           <div class="toggle-list hidden" id="ambilightOptionsWrap" style="margin-top:8px; padding-left:10px; border-left:2px solid rgba(0,197,160,0.38);">
@@ -297,7 +358,7 @@
             </label>
           </div>
           <div id="browMountSharedHint" class="hidden inline-hint">
-            ℹ Both Tundra Tracker and Forehead Pod share the same top-brow M2 saddle — both STL sets will be bundled in your ZIP so you can swap between them.
+            ℹ Both Tundra Tracker and Forehead Pod share the same top-brow M2 saddle - both STL sets will be bundled in your ZIP so you can swap between them.
           </div>
           <div class="step-footer-nav">
             <button type="button" class="btn-step-next" data-step-next>Continue →</button>
@@ -305,10 +366,10 @@
         </div>
       </div>
 
-      <!-- STEP 4: HARDWARE, PRINT & OUTPUTS -->
+      <!-- STEP 5: HARDWARE, PRINT & OUTPUTS -->
       <div class="section" id="secHardware" data-step-card data-step-key="hardware">
         <div class="section-head">
-          <div class="section-title"><span class="step-num">4</span> Hardware &amp; Print Outputs</div>
+          <div class="section-title"><span class="step-num">5</span> Hardware &amp; Print Outputs</div>
           <div class="step-head-right">
             <span class="step-chip" id="chipStepHardware">Ø5×3 mm</span>
             <span class="step-chev">▼</span>
@@ -383,20 +444,6 @@
           </div>
         </div>
 
-        <!-- Carrier Print Process (Hidden in 1-Piece TPU mode) -->
-        <div id="wrapPrintTarget" class="sub-group">
-          <div class="sub-label">Carrier / Spacer Print Process</div>
-          <div class="seg-group" id="segPrintTarget">
-            <button type="button" class="seg-btn active" data-val="fdm">Home FDM</button>
-            <button type="button" class="seg-btn" data-val="mjf">MJF PA12</button>
-            <button type="button" class="seg-btn" data-val="both">Both</button>
-          </div>
-          <div class="field hidden" id="wrapMjfWall" style="margin-top:8px;">
-            <label>MJF Shell Wall Thickness <span class="val" id="valMjfWall">2.0 mm</span></label>
-            <input type="range" id="mjfWallMm" min="1.6" max="2.6" step="0.1" value="2.0" />
-          </div>
-        </div>
-
         <!-- Magnet Fit Tolerance & Mesh Export Quality -->
         <div class="sub-group">
           <div class="sub-label">Magnet Fit Tolerance</div>
@@ -437,19 +484,15 @@
           </div>
         </div>
 
-        <!-- Cushion Attachment (ONLY in 2-Piece modes) -->
+        <!-- Cushion Attachment (ONLY in 2-Piece modes - Mushroom Pegs) -->
         <div id="pegControls" class="sub-group">
-          <div class="sub-label">Cushion Attachment</div>
-          <div class="seg-group" id="segPegMode" style="margin-bottom:8px;">
-            <button type="button" class="seg-btn active" data-val="pegged">Mushroom Pegs</button>
-            <button type="button" class="seg-btn" data-val="velcro_pegless">Velcro (Pegless)</button>
-          </div>
+          <div class="sub-label">Cushion Attachment (Mushroom Pegs)</div>
           <div id="pegOptionsWrap">
             <div class="row-2">
               <div class="field">
                 <label>Peg Size (min 3.2 / 4.6)</label>
                 <select id="pegPreset">
-                  <option value="std" selected>Standard (3.2 / 4.6 — Min)</option>
+                  <option value="std" selected>Standard (3.2 / 4.6, Min)</option>
                   <option value="fdm_strong">FDM Reinforced (3.8 / 5.4)</option>
                   <option value="heavy">Heavy Duty (4.4 / 6.2)</option>
                   <option value="custom">Custom Dims...</option>
@@ -522,7 +565,10 @@
       <div class="progress-wrap" id="progressWrap">
         <div class="progress-text">
           <span id="progressStage">Preparing...</span>
-          <span id="progressPct">0%</span>
+          <span style="display:flex; align-items:center; gap:6px;">
+            <span id="progressPct">0%</span>
+            <button type="button" class="btn-cancel-audit hidden" id="btnCancelAudit" title="Cancel current audit / auto-fix">✕ Cancel</button>
+          </span>
         </div>
         <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
       </div>
@@ -593,6 +639,10 @@
           </div>
         </div>
         <div class="live-editor-body" id="liveEditorBody">
+          <div id="liveHairWarning" class="hidden" style="background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.55); border-left:3px solid #f59e0b; padding:7px 9px; margin-bottom:8px; font-size:11px; line-height:1.45; color:#fde68a;">
+            <strong style="color:#fbbf24;">⚠ Heavy Hair Detected (<span id="liveHairPct">0%</span>):</strong>
+            Lots of hair is overlapping the forehead/temple rim. Hairline Guard is smoothing it, but for the best fit, consider submitting another scan with your hair pulled back if possible.
+          </div>
           <div class="live-tabs">
             <button type="button" class="live-tab-btn active" data-live-tab="cushion">Cushion &amp; Comfort</button>
             <button type="button" class="live-tab-btn" data-live-tab="position">Face Position</button>
@@ -601,8 +651,8 @@
           <!-- TAB A: CUSHION & COMFORT -->
           <div class="live-tab-pane" id="livePaneCushion">
             <div class="preset-pills">
-              <button type="button" class="preset-pill" data-mat-preset="firm_tpu" data-tip="Zero squeeze with crisp edges — best for firmer 95A TPU where the cushion shouldn't press deeply into skin.">Firm TPU (95A)</button>
-              <button type="button" class="preset-pill" data-mat-preset="soft_tpu" data-tip="Light +0.25 mm preload and softer roll — ideal for foaming TPU (LW-TPU) or compliant 85A TPU.">Soft / Foam TPU</button>
+              <button type="button" class="preset-pill" data-mat-preset="firm_tpu" data-tip="Zero squeeze with crisp edges - best for firmer 95A TPU where the cushion shouldn't press deeply into skin.">Firm TPU (95A)</button>
+              <button type="button" class="preset-pill" data-mat-preset="soft_tpu" data-tip="Light +0.25 mm preload and softer roll - ideal for foaming TPU (LW-TPU) or compliant 85A TPU.">Soft / Foam TPU</button>
               <button type="button" class="preset-pill" data-mat-preset="silicone" data-tip="Extra +0.50 mm squish preload and wider flare so ultra-soft cast silicone seals evenly without light leaks.">Silicone (00-30)</button>
             </div>
             <div class="row-2">
@@ -634,7 +684,7 @@
                 <label>Out Flare <span class="val" id="valFlareOut">1.50</span></label>
                 <input type="range" id="flareOut" min="0.0" max="4.0" step="0.25" value="1.5" />
               </div>
-              <div class="field" data-tip="Controls how softly the inner and outer cushion edges roll away from your skin — larger values give a gentler, pillowy rim.">
+              <div class="field" data-tip="Controls how softly the inner and outer cushion edges roll away from your skin - larger values give a gentler, pillowy rim.">
                 <label>Edge Roll <span class="val" id="valEdgeRound">3.00</span></label>
                 <input type="range" id="edgeRound" min="1.5" max="4.0" step="0.25" value="3.0" />
               </div>
@@ -643,10 +693,29 @@
               <label>Cushion Depth (2-Piece) <span class="val" id="valCushTarget">8.5 mm</span></label>
               <input type="range" id="cushionTarget" min="5.0" max="14.0" step="0.5" value="8.5" />
             </div>
-            <label data-tip="Automatically suppresses stray hair, bangs, or eyebrow outlier spikes along the top brow scan so they don't leave bumps or gaps." style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd8e6; cursor:pointer; margin-top:1px;">
-              <input type="checkbox" id="optHairlineGuard" checked style="accent-color:var(--accent);" />
-              <span>Hairline / Eyebrow Outlier Guard</span>
-            </label>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px; flex-wrap:wrap;">
+              <label data-tip="Suppresses bangs, temple hair, and eyebrow spikes around the upper brow &amp; temples using self-calibrated skin-color matching and mirror-symmetry curve recovery from your clean opposite temple." style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd8e6; cursor:pointer;">
+                <input type="checkbox" id="optHairlineGuard" checked style="accent-color:var(--accent);" />
+                <span>Hairline / Temple Hair Guard</span>
+              </label>
+              <label data-tip="Automatically pulls Eye Relief as close to your face as physically possible (thinnest gasket &amp; max FOV) while staying just outside any lens, eye-tracker, AMVR, or thin-forehead warning." style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd8e6; cursor:pointer;">
+                <input type="checkbox" id="optAutoSnugTight" style="accent-color:var(--accent);" />
+                <span>Auto-Snugness: Tight</span>
+              </label>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:6px; flex-wrap:wrap;">
+              <label id="wrapNoseFlaps" data-tip="Builds custom-contoured, flexible TPU light-blocker flaps with dual flex-relief notches directly into the lower cheek tips around your nose (1-Piece TPU only; stays clear of lenses &amp; rigid chassis)." style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd8e6; cursor:pointer;">
+                <input type="checkbox" id="optNoseFlaps" style="accent-color:var(--accent);" />
+                <span>Integrated Light Blocker <span style="font-size:10px; color:#8fd9cc;">(TPU flaps)</span></span>
+              </label>
+              <div style="display:flex; align-items:center; gap:6px;" data-tip="Switch the 3D preview between Valve's standard included Light Blocker and Valve's optional Extended Light Blocker to inspect lower light leak.">
+                <span style="font-size:10.5px; color:#c4b5fd; font-weight:600; white-space:nowrap;">Light Blocker</span>
+                <div class="nose-seg" id="segNoseBlockerTuner">
+                  <button type="button" class="nose-seg-btn active" data-nose-val="stock">Standard</button>
+                  <button type="button" class="nose-seg-btn" data-nose-val="extended">Extended</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- TAB B: FACE POSITION (Relocated from Step 2!) -->
@@ -655,9 +724,9 @@
               <label>Eye Relief (Pupil → Lenses) <span class="val" id="valEyeRelief">16.5 mm</span></label>
               <input type="range" id="eyeRelief" min="6" max="25" step="0.5" value="16.5" />
             </div>
-            <div class="field" data-tip="Tilts your face scan forward (+) or backward (−) relative to the lenses to balance forehead vs. cheek pressure and improve nose clearance.">
-              <label>Face Pitch (+ nods brow forward) <span class="val" id="valFacePitch">5.0°</span></label>
-              <input type="range" id="facePitch" min="-5" max="15" step="0.5" value="5" />
+            <div class="field" data-tip="Fine-tunes face tilt around your auto-leveled optical sweet spot (0.0° balances brow & cheek depth regardless of phone scan tilt). + nods brow forward; − tilts brow back.">
+              <label>Face Pitch Offset (0° = Sweet Spot) <span class="val" id="valFacePitch">0.0°</span></label>
+              <input type="range" id="facePitch" min="-12" max="12" step="0.5" value="0" />
             </div>
             <div class="row-3">
               <div class="field" data-tip="Slides your face scan left (+) or right (−) to center your nose bridge evenly between both lenses.">
@@ -674,8 +743,8 @@
               </div>
             </div>
             <div class="row-2" style="margin-top:2px;">
-              <div class="pill-metric"><span>IPD</span><b id="liveStatIpd">—</b></div>
-              <div class="pill-metric"><span>Nose → Lens</span><b id="liveStatNose">—</b></div>
+              <div class="pill-metric"><span>IPD</span><b id="liveStatIpd">-</b></div>
+              <div class="pill-metric"><span>Nose → Lens</span><b id="liveStatNose">-</b></div>
             </div>
             <div style="display:flex; justify-content:flex-end; margin-top:2px;">
               <button type="button" class="btn btn-sm" id="btnResetPose">↺ Reset Face Position</button>
@@ -688,7 +757,7 @@
         <div class="audit-header" id="auditHeader">
           <div class="status-badge" id="auditBadge">
             <span class="dot pass"></span>
-            <span>Ready — Configure &amp; Generate to Run 3D Audit</span>
+            <span>Ready • Configure &amp; Generate to Run 3D Audit</span>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
             <button type="button" class="btn-autofix-all hidden" id="btnAutoFixAll">⚡ Auto-Fix All</button>
@@ -734,7 +803,7 @@
   </div>
 </div>
 
-<!-- Audit Conflicts Reminder Modal (Non-blocking — lets user export anyway or Auto-Fix!) -->
+<!-- Audit Conflicts Reminder Modal (Non-blocking - lets user export anyway or Auto-Fix!) -->
 <div class="modal-backdrop" id="conflictZipModal">
   <div class="modal-card" style="max-width:450px; width:92%; gap:12px;">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -753,48 +822,106 @@
   </div>
 </div>
 
+<!-- Slicing & Assembly Recommendations Modal (Shown when clicking Download ZIP) -->
+<div class="modal-backdrop" id="slicingTipsModal">
+  <div class="modal-card slicing-card">
+    <div class="welcome-head">
+      <div>
+        <div class="welcome-title">Before You Slice • Print &amp; Assembly Guide</div>
+        <div class="welcome-sub">Required slicer settings &amp; magnet tips for a clean, durable print</div>
+      </div>
+      <button type="button" class="btn btn-sm" id="btnCloseSlicingTips" aria-label="Close">✕</button>
+    </div>
+
+    <div class="slicing-list">
+      <div class="slicing-item must">
+        <div class="slicing-item-head">
+          <span class="slicing-tag must">REQUIRED</span>
+          <b>Use Arachne Wall Generator</b>
+        </div>
+        <div class="slicing-item-body">
+          You <b>MUST</b> switch your slicer's wall generator to <b>Arachne</b> (OrcaSlicer / Bambu Studio / PrusaSlicer) to prevent gaps or splitting along thin contoured gasket walls.
+        </div>
+      </div>
+
+      <div class="slicing-item">
+        <div class="slicing-item-head">
+          <span class="slicing-tag">LAYER HEIGHT</span>
+          <b>0.16 mm or Finer</b>
+        </div>
+        <div class="slicing-item-body">
+          Print at <b>0.16 mm layer height or finer</b> (e.g. <code>0.16 mm</code> or <code>0.12 mm</code>) so the curved face-contact contour stays smooth and magnet pocket ceilings bridge cleanly.
+        </div>
+      </div>
+
+      <div class="slicing-item">
+        <div class="slicing-item-head">
+          <span class="slicing-tag">SUPPORTS</span>
+          <b>Keep Supports Turned ON</b>
+        </div>
+        <div class="slicing-item-body">
+          Enable <b>supports</b> (Tree / Organic supports recommended) to cleanly support overhanging magnet rims, brow cutouts, and curved undersides.
+        </div>
+      </div>
+
+      <div class="slicing-item warn">
+        <div class="slicing-item-head">
+          <span class="slicing-tag warn">TPU MAGNETS</span>
+          <b>Use a Flexible Adhesive for Wearable TPU Gaskets</b>
+        </div>
+        <div class="slicing-item-body">
+          If printing a wearable gasket in <b>TPU</b>, glue your magnets in with a <b>flexible adhesive</b> (e.g. Shoe Goo, E6000, or flexible polyurethane/silicone adhesive). Rigid superglue works for quick fit-testing, but flexure during wear will eventually cause magnets to pop out.
+        </div>
+      </div>
+    </div>
+
+    <div class="welcome-foot">
+      <span style="font-size:10.5px; color:var(--muted);">Also saved inside your ZIP in <code>README_BUILD.txt</code>.</span>
+      <button type="button" class="btn btn-success" id="btnConfirmDownloadZip" style="padding:8px 16px; font-size:12.5px;">
+        ⬇ Download ZIP Now
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- First-Visit Landing / Face-Scan Guide Modal -->
 <div class="modal-backdrop" id="welcomeModal">
   <div class="modal-card welcome-card">
     <div class="welcome-head">
       <div>
-        <div class="welcome-title">Quick Start — Face Scan Guide</div>
+        <div class="welcome-title">Quick Start • Face Scan Guide</div>
         <div class="welcome-sub">How to source a clean 3D face scan for a custom fit cushion</div>
       </div>
       <button type="button" class="btn btn-sm" id="btnCloseWelcome" aria-label="Close">✕</button>
-    </div>
-
-    <div class="welcome-intro">
-      Custom <b>1-Piece TPU</b> and <b>Custom 2-Piece</b> interfaces are shaped directly to 3D scans of your face <span style="color:var(--muted);">(Custom Spacer mode uses Valve's stock cushion and doesn't need a scan)</span>.
     </div>
 
     <div class="welcome-tiers">
       <div class="welcome-tier best">
         <div class="tier-head">
           <span class="tier-tag best">Optimal</span>
-          <b>iPhone TrueDepth Scan (iPhone X+ / iPad Pro)</b>
+          <b>iPhone Face ID / TrueDepth Scan (iPhone X+ / iPad Pro)</b>
         </div>
         <div class="tier-body">
-          Infrared depth scanning captures true millimeter-accurate face geometry right out of the box. Take 2–3 neutral-expression scans with apps like <b>Heges</b> or <b>EM3D</b> <span style="color:var(--muted);">(small one-time paid unlock to export)</span>, or <b>3D Scanner App</b> <span style="color:var(--muted);">(TrueDepth mode, free/freemium)</span>, and export as <code>.ply</code>, <code>.obj</code>, or <code>.glb</code>.
+          The front-facing Face ID infrared sensor captures true millimeter-accurate face geometry right out of the box (use the front scanner, not rear LiDAR on Pro models). Take 2–3 neutral-expression scans with a paid app like <b>Heges</b> or <b>EM3D</b> for best results, and export as <code>.ply</code>, <code>.obj</code>, or <code>.glb</code>.
         </div>
       </div>
 
       <div class="welcome-tier beta">
         <div class="tier-head">
           <span class="tier-tag beta">Beta</span>
-          <b>Android / Photogrammetry (Known IPD Calibration)</b>
+          <b>Android / Photogrammetry (IPD Must be Known)</b>
         </div>
         <div class="tier-body">
-          You can also capture a 3D face mesh with a free-tier photogrammetry app (<b>KIRI Engine</b>, <b>RealityScan</b>, or <b>Polycam Photo Mode</b> — <code>.obj</code>, <code>.ply</code>, or <code>.glb</code>) in even lighting and enable <b>Android / Photogrammetry Scale (beta)</b> in Step 2.
+          You can also capture a 3D face mesh with a free-tier photogrammetry app (<b>KIRI Engine</b>, <b>RealityScan</b>, or <b>Polycam Photo Mode</b> - <code>.obj</code>, <code>.ply</code>, or <code>.glb</code>) in even lighting and check <b>Android / Photogrammetry Scan (beta)</b> in Step 2.
           <div class="welcome-ipd-callout">
-            ⚠ <b>Your Known IPD is very important:</b> photogrammetry scans do not contain real-world millimeter scale. Entering an accurate measured IPD (e.g. from an optometrist, ruler/mirror, or IPD app) and placing the L/R pupil dots accurately is essential so your final print comes out the correct scale!
+            ⚠ <b>Your Known IPD is very important:</b> photogrammetry scans do not contain real-world millimeter scale. Entering your IPD and placing the L/R pupil and nose dots accurately is essential so your final print comes out at the correct scale!
           </div>
         </div>
       </div>
     </div>
 
     <div style="font-size:11.5px; font-weight:700; color:var(--text); line-height:1.45;">
-      <strong style="font-weight:800; color:#ffffff;">Upload limits:</strong> up to <strong style="font-weight:800; color:#ffffff;">20 scans</strong> (<strong style="font-weight:800; color:#ffffff;">150 MB</strong> per file, <strong style="font-weight:800; color:#ffffff;">500 MB</strong> total) in <code>.ply</code>, <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, or <code>.gltf</code> — compressed 1-by-1 locally in your browser.
+      <strong style="font-weight:800; color:#ffffff;">Upload limits:</strong> up to <strong style="font-weight:800; color:#ffffff;">20 scans</strong> (<strong style="font-weight:800; color:#ffffff;">150 MB</strong> per file, <strong style="font-weight:800; color:#ffffff;">500 MB</strong> total) in <code>.ply</code>, <code>.obj</code>, <code>.stl</code>, <code>.glb</code>, or <code>.gltf</code> - compressed 1-by-1 locally in your browser.
     </div>
 
     <div class="welcome-foot">
@@ -803,7 +930,7 @@
         <span>Don't show this again</span>
       </label>
       <button type="button" class="btn btn-primary" id="btnStartStudio" style="padding:8px 16px; font-size:12.5px;">
-        Got it — Let's Build →
+        Got it, Let's Build →
       </button>
     </div>
   </div>

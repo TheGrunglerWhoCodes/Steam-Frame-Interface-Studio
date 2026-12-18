@@ -5,7 +5,7 @@ Usage:
     python3 generator/build_gh_pages.py --out-dir _site
     python3 -m http.server -d _site 8080
 
-Every file in `_site/` is pure static HTML/JS/CSS/Python/STL — zero backend server
+Every file in `_site/` is pure static HTML/JS/CSS/Python/STL - zero backend server
 required. Runs 100% locally in the user's browser via Pyodide + manifold-3d WASM.
 """
 from __future__ import annotations
@@ -109,7 +109,7 @@ def build_static_site(out_dir: Path) -> dict:
             continue
         rel = p.relative_to(valve_src).as_posix()
         _copy(p, out_dir / "assets" / "valve_cad" / rel)
-        if rel != "steam_frame_headset_preview.stl":
+        if rel not in ("steam_frame_headset_preview.stl", "head_strap/NG__01.stl", "head_strap/NG__02.stl"):
             mount_files.append({
                 "src": f"assets/valve_cad/{rel}",
                 "dst": f"generator/assets/valve_cad/{rel}",

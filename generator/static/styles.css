@@ -394,12 +394,24 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .preset-pill.active { border-color: var(--accent); background: rgba(0, 197, 160, 0.2); color: #e6fffa; }
 .live-editor-body .field { margin-bottom: 0; }
 .live-editor-body .field label { font-size: 10.5px; }
+@keyframes applyLiveBreathe {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(0, 197, 160, 0.12), inset 0 0 0 0 rgba(255, 255, 255, 0);
+    filter: brightness(0.97);
+  }
+  50% {
+    box-shadow: 0 0 14px 2px rgba(59, 224, 192, 0.55), inset 0 0 8px 0 rgba(255, 255, 255, 0.22);
+    filter: brightness(1.13);
+  }
+}
 .btn-apply-live {
   background: linear-gradient(135deg, #009c7e, #00c5a0); border: 1px solid #3be0c0;
   color: #061c17; font-size: 10.5px; font-weight: 800; padding: 3px 9px; border-radius: 0px;
   cursor: pointer; white-space: nowrap;
+  animation: applyLiveBreathe 2.8s ease-in-out infinite;
 }
-.btn-apply-live:hover { filter: brightness(1.08); }
+.btn-apply-live:hover { animation-play-state: paused; filter: brightness(1.14); }
+.btn-apply-live:disabled { animation: none; opacity: 0.55; cursor: not-allowed; }
 
 /* Floating Collision Conflict & Audit Drawer */
 .audit-drawer {
@@ -967,4 +979,215 @@ input[type="checkbox"]:checked::after {
 }
 #chkXrayConflicts::after {
   background: #ff2e4c;
+}
+
+/* Slicing & Assembly Recommendations Modal */
+.slicing-card {
+  max-width: 540px;
+  width: 94%;
+  padding: 20px 22px 18px;
+  gap: 13px;
+  border-color: rgba(0, 197, 160, 0.55);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+.slicing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.slicing-item {
+  background: var(--card-2);
+  border: 1px solid #2e4259;
+  padding: 9px 11px;
+}
+.slicing-item.must {
+  border-color: rgba(0, 197, 160, 0.55);
+  background: rgba(0, 197, 160, 0.08);
+}
+.slicing-item.warn {
+  border-color: rgba(245, 158, 11, 0.52);
+  background: rgba(245, 158, 11, 0.07);
+}
+.slicing-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #f0f6fc;
+  margin-bottom: 4px;
+}
+.slicing-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  padding: 2px 6px;
+  border: 1px solid #415975;
+  background: rgba(65, 89, 117, 0.25);
+  color: #cbd8e6;
+}
+.slicing-tag.must {
+  border-color: rgba(0, 197, 160, 0.75);
+  background: rgba(0, 197, 160, 0.22);
+  color: #5ef2d6;
+}
+.slicing-tag.warn {
+  border-color: rgba(245, 158, 11, 0.75);
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+}
+.slicing-item-body {
+  font-size: 11.5px;
+  color: #cbd8e6;
+  line-height: 1.45;
+}
+.slicing-item-body b { color: #f0f6fc; }
+.slicing-item-body code {
+  background: rgba(15, 23, 42, 0.65);
+  padding: 1px 4px;
+  font-size: 11px;
+  color: #7eead3;
+}
+
+/* Busy lock during Auto-Fix / 3D Audit + Cancel button */
+.ui-busy-lock {
+  opacity: 0.32 !important;
+  pointer-events: none !important;
+  filter: grayscale(0.45);
+  transition: opacity 0.14s ease;
+}
+.btn-cancel-audit {
+  background: rgba(255, 46, 76, 0.14);
+  border: 1px solid rgba(255, 46, 76, 0.65);
+  color: #fda4af;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  cursor: pointer;
+  letter-spacing: 0.02em;
+}
+.btn-cancel-audit:hover {
+  background: rgba(255, 46, 76, 0.28);
+  color: #fff;
+}
+
+/* Stock vs Extended Nose Blocker Switch in 3D Scene Layers */
+.nose-blocker-row {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(66, 93, 125, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #c4b5fd;
+  font-weight: 600;
+}
+.nose-seg {
+  display: flex;
+  border: 1px solid rgba(167, 139, 250, 0.48);
+  background: rgba(15, 23, 42, 0.7);
+}
+.nose-seg-btn {
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.nose-seg-btn.active {
+  background: rgba(167, 139, 250, 0.30);
+  color: #f5f3ff;
+}
+.nose-seg-btn:hover:not(.active) {
+  background: rgba(167, 139, 250, 0.12);
+}
+
+/* Step 3: Focused Landmarks & IPD Verification */
+.step-chip.warn {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+.landmark-verify-banner {
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.52);
+  border-left: 3px solid #f59e0b;
+  padding: 8px 10px;
+  border-radius: 0px;
+}
+.landmark-verify-banner.photo {
+  background: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.52);
+  border-left-color: #38bdf8;
+}
+.landmark-verify-banner .lv-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fbbf24;
+  margin-bottom: 3px;
+}
+.landmark-verify-banner.photo .lv-title {
+  color: #7dd3fc;
+}
+.landmark-verify-banner .lv-desc {
+  font-size: 10.8px;
+  line-height: 1.42;
+  color: #e2e8f0;
+}
+.ipd-hero-metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(0, 197, 160, 0.48);
+  border-radius: 0px;
+}
+.ipd-hero-metric .ih-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.ipd-hero-metric .ih-sub {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+.ipd-hero-metric .ih-val {
+  font-size: 16px;
+  font-weight: 800;
+  color: #34d399;
+  white-space: nowrap;
+}
+.landmark-verify-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 9px;
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 0px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #fef3c7;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+.landmark-verify-check input {
+  margin-top: 2px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+.landmark-verify-check.verified {
+  background: rgba(0, 197, 160, 0.12);
+  border-color: rgba(0, 197, 160, 0.55);
+  color: #d1fae5;
 }

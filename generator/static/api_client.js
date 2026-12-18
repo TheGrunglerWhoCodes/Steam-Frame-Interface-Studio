@@ -261,6 +261,21 @@ export class StudioApiClient {
     return this._rpc("preview_transform", payload);
   }
 
+  async solveTightFit(payload) {
+    if (this.mode === "flask") {
+      const res = await fetch("/api/face/solve_tight_fit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Auto-Snugness Tight solve failed");
+      return d;
+    }
+    await this.ensureReady();
+    return this._rpc("solve_tight_fit", payload);
+  }
+
   async previewCushion(payload, signal = null) {
     if (this.mode === "flask") {
       const res = await fetch("/api/preview/cushion", {
@@ -271,12 +286,21 @@ export class StudioApiClient {
       });
       if (!res.ok) throw new Error(`Preview HTTP ${res.status}`);
       const ms = Number(res.headers.get("X-Preview-Ms") || 0);
+      const hair_warning = res.headers.get("X-Preview-Hair-Warning") === "1";
+      const hair_coverage_pct = Number(res.headers.get("X-Preview-Hair-Pct") || 0);
+      const bilateral_hair_pct = Number(res.headers.get("X-Preview-Hair-Bilateral-Pct") || 0);
       const buf = await res.arrayBuffer();
-      return { stl: buf, elapsed_ms: ms };
+      return { stl: buf, elapsed_ms: ms, hair_warning, hair_coverage_pct, bilateral_hair_pct };
     }
     await this.ensureReady();
     const { stl, meta } = await this._rpc("preview_cushion", payload);
-    return { stl, elapsed_ms: meta?.elapsed_ms || 0 };
+    return {
+      stl,
+      elapsed_ms: meta?.elapsed_ms || 0,
+      hair_warning: !!meta?.hair_warning,
+      hair_coverage_pct: Number(meta?.hair_coverage_pct || 0),
+      bilateral_hair_pct: Number(meta?.bilateral_hair_pct || 0),
+    };
   }
 
   async generateInterface(payload, onProgress) {

@@ -37,13 +37,13 @@ const MATERIAL_PRESETS = {
 
 const MODE_DESCRIPTIONS = {
   custom_1piece_tpu:
-    "<b>Outputs:</b> 1 seamless watertight STL contoured to your face scan — print in Foaming TPU or 85A–95A TPU, drop in 6 magnets, and snap onto the headset.",
+    "<b>Outputs:</b> 1 seamless watertight STL contoured to your face scan - print in Foaming TPU or 85A–95A TPU, drop in 6 magnets, and snap onto the headset.",
   custom_face:
-    "<b>Outputs:</b> Rigid face-fitted Carrier (FDM / hollowed MJF PA12) + custom silicone cushion made using the included 2-part ASA mold, plus an optional 1-piece Fit-Check STL.",
+    "<b>Outputs:</b> Rigid face-fitted FDM Carrier + custom silicone cushion made using the included 2-part ASA mold, plus an optional 1-piece Fit-Check STL.",
   stock_spacer:
     "<b>Outputs:</b> Custom slim straight-Z magnetic spacer that sandwiches cleanly between the headset and Valve's <b>100% unmodified stock facial interface</b>.",
   stock_2piece:
-    "<b>Outputs:</b> Generic left-right symmetric Valve stock-shape Carrier + Silicone/TPU Cushions (+ optional 2-part ASA Mold) — zero face scan required.",
+    "<b>Outputs:</b> Generic left-right symmetric Valve stock-shape Carrier + Silicone/TPU Cushions (+ optional 2-part ASA Mold) - zero face scan required.",
 };
 
 const LANDMARK_MARKER_IDS = { pupil_L: "m_pL", pupil_R: "m_pR", nose_tip: "m_nose" };
@@ -59,6 +59,8 @@ const state = {
   scanFiles: [],
   scanJobId: null,
   landmarks: null,
+  basePitchDeg: 0.0,
+  sweetSpot: null,
   activePick: null,
   lastTransform: null,
   activeJobId: null,
@@ -74,6 +76,11 @@ const state = {
   livePreviewSeq: 0,
   livePreviewAbort: null,
   livePreviewTimer: null,
+  noseBlockerType: "stock",
+  auditOpSeq: 0,
+  activeAuditOp: null,
+  savedLiveCollapsed: null,
+  savedAuditCollapsed: null,
 };
 
 let toastTimer = null;
@@ -101,14 +108,14 @@ function updateUndoButtons() {
 function syncDownloadDirtyState() {
   const btn = $("btnDownloadZip");
   if (!btn || !state.activeJobId || !state.lastBuiltSnapshot) return;
-  const isDirty = takeSnapshot() !== state.lastBuiltSnapshot;
+  const isDirty = Boolean(state.livePreviewDirty) || (takeSnapshot() !== state.lastBuiltSnapshot);
   const hasConflicts = !!(state.lastAudit && state.lastAudit.overall_status !== "pass");
   btn.classList.toggle("stale", isDirty);
   btn.classList.toggle("has-conflicts", !isDirty && hasConflicts);
   if (isDirty) {
-    btn.title = "Unsaved changes since last build — click to regenerate & download ZIP";
+    btn.title = "Live preview changes pending - click Apply & Rebuild (or click here to regenerate & download ZIP)";
   } else if (hasConflicts) {
-    btn.title = "3D audit has unresolved conflicts/warnings — click to review or export anyway";
+    btn.title = "3D audit has unresolved conflicts/warnings - click to review or export anyway";
   } else {
     btn.title = "Download latest generated ZIP bundle";
   }
@@ -169,9 +176,10 @@ const viewer = new CADViewer3D($("glCanvas"), {
     const picked = state.activePick;
     state.landmarks[picked] = hit.local.map((v) => Math.round(v * 100) / 100);
     setPickMode(null);
-    updateFaceTransformPreview().then(() => {
+    updateFaceTransformPreview({ solveSweetSpot: true }).then(() => {
       const mid = LANDMARK_MARKER_IDS[picked];
       if (mid) viewer.pulseMarker(mid, 1);
+      if ($("optAutoSnugTight")?.checked) runAutoSnugTight(false);
       commitHistory(`Move ${picked.replace("_", " ")}`);
     });
   },
@@ -210,6 +218,7 @@ function renderLayerPanel() {
       viewer.setLayerVisible(lm.id, lm.visible);
       if (lm.id === "ref_lens_L") viewer.setLayerVisible("ref_ets_L", lm.visible);
       if (lm.id === "ref_lens_R") viewer.setLayerVisible("ref_ets_R", lm.visible);
+      if (lm.id === "ref_nose_gasket") syncNoseBlockerVisibility();
     });
     box.appendChild(row);
   }
@@ -255,19 +264,47 @@ function updateLensIpdPreview(ipdMm) {
   viewer.setLayerTransform("ref_ets_R", tR);
 }
 
+function syncNoseBlockerVisibility(forceHide = false) {
+  const ngMeta = state.layerMeta.find((x) => x.id === "ref_nose_gasket");
+  const show = !forceHide && (ngMeta ? ngMeta.visible : true);
+  const isExt = state.noseBlockerType === "extended";
+  if (viewer.layers.has("ref_nose_gasket")) viewer.setLayerVisible("ref_nose_gasket", show && !isExt);
+  if (viewer.layers.has("ref_nose_gasket_ext")) viewer.setLayerVisible("ref_nose_gasket_ext", show && isExt);
+}
+
+function setNoseBlockerType(type) {
+  state.noseBlockerType = type === "extended" ? "extended" : "stock";
+  document.querySelectorAll("[data-nose-val]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-nose-val") === state.noseBlockerType);
+  });
+  const ngMeta = state.layerMeta.find((x) => x.id === "ref_nose_gasket");
+  if (ngMeta) {
+    ngMeta.label = state.noseBlockerType === "extended" ? "Extended Light Blocker" : "Light Blocker";
+    renderLayerPanel();
+  }
+  syncNoseBlockerVisibility(state.view === "align" && !!state.activePick);
+}
+
+document.querySelectorAll("[data-nose-val]").forEach((btn) => {
+  btn.addEventListener("click", () => setNoseBlockerType(btn.getAttribute("data-nose-val")));
+});
+
 async function loadReferenceAssets() {
   try {
     await Promise.all([
       addSceneLayer("ref_headset", api.valveAssetUrl("steam_frame_headset_preview.stl?v=3"), "Steam Frame Headset", [0.22, 0.25, 0.32], "#475569", { alpha: 1.0, visible: true }),
+      addSceneLayer("ref_nose_gasket", api.valveAssetUrl("head_strap/NG__02.stl"), "Light Blocker", [0.46, 0.40, 0.62], "#a78bfa", { alpha: 0.78, visible: false }),
+      viewer.loadLayer("ref_nose_gasket_ext", api.valveAssetUrl("head_strap/NG__01.stl"), { color: [0.46, 0.40, 0.62], alpha: 0.78, visible: false }),
       addSceneLayer("ref_lens_L", api.valveAssetUrl("core/ETS__05.stl"), "Valve Lens (L)", [0.22, 0.74, 0.97], "#38bdf8", { alpha: 0.42 }),
       addSceneLayer("ref_lens_R", api.valveAssetUrl("core/ETS__06.stl"), "Valve Lens (R)", [0.22, 0.74, 0.97], "#38bdf8", { alpha: 0.42 }),
       viewer.loadLayer("ref_ets_L", api.valveAssetUrl("core/ETS__01.stl"), { color: [0.15, 0.56, 0.78], alpha: 0.62, visible: true }),
       viewer.loadLayer("ref_ets_R", api.valveAssetUrl("core/ETS__03.stl"), { color: [0.15, 0.56, 0.78], alpha: 0.62, visible: true }),
     ]);
     // Ensure consistent layer order in the 3D Scene Layers panel regardless of fetch completion order
-    const order = { ref_headset: 0, ref_lens_L: 1, ref_lens_R: 2 };
+    const order = { ref_headset: 0, ref_nose_gasket: 1, ref_lens_L: 2, ref_lens_R: 3 };
     state.layerMeta.sort((a, b) => (order[a.id] ?? 99) - (order[b.id] ?? 99));
     renderLayerPanel();
+    syncNoseBlockerVisibility();
     updateLensIpdPreview($("ipdAudit").value);
     viewer.setCameraPreset("iso");
   } catch (e) {
@@ -285,8 +322,18 @@ function openStepCard(targetCard) {
   for (const c of cards) {
     c.classList.toggle("step-open", c === targetCard);
   }
-  // When opening Step 3 (Optional Add-Ons), pop the Steam Frame headset back into view if it was hidden
-  if (targetCard && targetCard.id === "secAddons") {
+  // When opening Step 3 (Landmarks & IPD Check) before a generated mesh exists, hide headset shell so face + dots are unobstructed
+  if (targetCard && targetCard.id === "secLandmarks" && state.scanJobId && !state.activeJobId) {
+    const hsMeta = state.layerMeta.find((x) => x.id === "ref_headset");
+    if (hsMeta && hsMeta.visible) {
+      hsMeta.visible = false;
+      if (viewer.layers.has("ref_headset")) viewer.setLayerVisible("ref_headset", false);
+      renderLayerPanel();
+    }
+    viewer.setCameraPreset("face");
+  }
+  // When opening Optional Add-Ons, Hardware, or Generate, pop the Steam Frame headset & Light Blocker back into view
+  if (targetCard && (targetCard.id === "secAddons" || targetCard.id === "secHardware" || targetCard.id === "secGenerate")) {
     if (state.activePick) setPickMode(null);
     const hsMeta = state.layerMeta.find((x) => x.id === "ref_headset");
     if (hsMeta && !hsMeta.visible) {
@@ -297,6 +344,7 @@ function openStepCard(targetCard) {
       }
       renderLayerPanel();
     }
+    syncNoseBlockerVisibility(false);
   }
 }
 
@@ -304,6 +352,17 @@ function advanceFromStep(card) {
   if (card.id === "secFaceScan" && !state.scanJobId) {
     showToast("Fuse your face scan first to continue (or click any step header to preview options)");
     return;
+  }
+  if (card.id === "secLandmarks") {
+    if (!state.scanJobId) {
+      showToast("Upload and fuse a face scan in Step 2 first");
+      openStepCard($("secFaceScan"));
+      return;
+    }
+    if (!$("optLandmarksVerified")?.checked) {
+      showToast("Verify your 3 landmark dots & IPD and check the confirmation box first");
+      return;
+    }
   }
   card.classList.add("step-done");
   const vis = getVisibleStepCards();
@@ -326,15 +385,32 @@ function updateStepSummaryChips() {
   };
   if ($("chipStepMode")) $("chipStepMode").textContent = modeNames[state.mode] || state.mode;
 
+  const isPhoto = !!$("optPhotogrammetryScale")?.checked;
   if ($("chipStepScan")) {
-    if (state.scanJobId && state.lastTransform) {
-      $("chipStepScan").textContent = `Ready · ${Number($("ipdAudit").value).toFixed(1)} mm IPD`;
-    } else if (state.scanJobId) {
-      $("chipStepScan").textContent = "Scan fused";
+    if (state.scanJobId) {
+      $("chipStepScan").textContent = isPhoto ? "Fused · Photogrammetry" : "Scan fused";
     } else if (state.scanFiles.length) {
       $("chipStepScan").textContent = `${state.scanFiles.length} file(s) selected`;
     } else {
-      $("chipStepScan").textContent = "No scan yet";
+      $("chipStepScan").textContent = isPhoto ? "Photogrammetry (beta)" : "No scan yet";
+    }
+  }
+
+  const lmChip = $("chipStepLandmarks");
+  if (lmChip) {
+    const isVerified = !!$("optLandmarksVerified")?.checked;
+    if (!state.scanJobId) {
+      lmChip.textContent = "Upload scan first";
+      lmChip.classList.remove("warn");
+    } else if (isVerified && state.lastTransform) {
+      lmChip.textContent = `Verified · ${Number(state.lastTransform.measured_ipd_mm).toFixed(1)} mm IPD`;
+      lmChip.classList.remove("warn");
+    } else if (isVerified) {
+      lmChip.textContent = "Verified";
+      lmChip.classList.remove("warn");
+    } else {
+      lmChip.textContent = isPhoto ? "⚠ Set Known IPD" : "⚠ Verify IPD";
+      lmChip.classList.add("warn");
     }
   }
 
@@ -412,14 +488,21 @@ function syncConditionalControls() {
 
   $("ambilightOptionsWrap").classList.toggle("hidden", !ambEnabled);
   $("secFaceScan").classList.toggle("hidden", !isCustom);
+  if ($("secLandmarks")) $("secLandmarks").classList.toggle("hidden", !isCustom);
   $("wrapCushionDepth").classList.toggle("hidden", !is2Piece);
+  if ($("wrapNoseFlaps")) $("wrapNoseFlaps").classList.toggle("hidden", state.mode !== "custom_1piece_tpu");
   if ($("browMountSharedHint")) $("browMountSharedHint").classList.toggle("hidden", !(hasPod && hasTundra));
 
   const genBtn = $("btnGenerate");
   if (genBtn) {
     const needsScan = isCustom && !state.scanJobId;
-    genBtn.classList.toggle("needs-scan", needsScan);
-    genBtn.textContent = needsScan ? "Step 2: Upload & Fuse Face Scan →" : "Generate & Run 3D Audit";
+    const needsVerify = isCustom && !!state.scanJobId && !$("optLandmarksVerified")?.checked;
+    genBtn.classList.toggle("needs-scan", needsScan || needsVerify);
+    genBtn.textContent = needsScan
+      ? "Step 2: Upload & Prepare Face Scan →"
+      : needsVerify
+        ? "Step 3: Verify Landmarks & IPD →"
+        : "Generate & Run 3D Audit";
   }
 
   $("spacerControls").classList.toggle("hidden", !isSpacer);
@@ -430,23 +513,57 @@ function syncConditionalControls() {
   $("wrapRearMagnet").classList.toggle("hidden", !isSpacer);
   $("customRearMagnetWrap").classList.toggle("hidden", !isSpacer || $("rearMagnetPreset").value !== "custom");
   $("wrapBrowFastener").classList.toggle("hidden", !hasBrowMount);
+  const isPhoto = !!$("optPhotogrammetryScale")?.checked;
   if ($("wrapPhotogrammetryIpd")) {
-    $("wrapPhotogrammetryIpd").classList.toggle("hidden", !$("optPhotogrammetryScale")?.checked);
+    $("wrapPhotogrammetryIpd").classList.toggle("hidden", !isPhoto);
+  }
+  if ($("landmarkStdPrompt")) $("landmarkStdPrompt").classList.toggle("hidden", isPhoto);
+  if ($("landmarkPhotoPrompt")) $("landmarkPhotoPrompt").classList.toggle("hidden", !isPhoto);
+  if ($("lblIpdCheckStep")) {
+    $("lblIpdCheckStep").textContent = isPhoto
+      ? "2. Enter your Known IPD above & confirm scale"
+      : "2. Confirm Detected IPD matches your face";
+  }
+  if ($("lblDetectedIpdTitle")) {
+    $("lblDetectedIpdTitle").textContent = isPhoto ? "Calibrated IPD" : "Detected IPD";
+  }
+  if ($("lblDetectedIpdSub")) {
+    $("lblDetectedIpdSub").textContent = isPhoto
+      ? "Scan rescaled to match your entered Known IPD"
+      : "Should match your real IPD within ~1-2 mm";
+  }
+  if ($("lblLandmarksVerified")) {
+    $("lblLandmarksVerified").textContent = isPhoto
+      ? "I placed all 3 landmark dots accurately on my face and entered my exact known IPD."
+      : "I verified all 3 landmark dots on my face and confirmed the IPD looks right.";
   }
 
   $("customMagnetWrap").classList.toggle("hidden", $("magnetPreset").value !== "custom");
-  $("wrapPrintTarget").classList.toggle("hidden", is1Piece);
-  $("wrapMjfWall").classList.toggle("hidden", is1Piece || state.printTarget === "fdm");
+  if ($("wrapPrintTarget")) $("wrapPrintTarget").classList.toggle("hidden", is1Piece);
+  if ($("wrapMjfWall")) $("wrapMjfWall").classList.toggle("hidden", is1Piece || state.printTarget === "fdm");
   $("pegControls").classList.toggle("hidden", !is2Piece);
-  $("pegOptionsWrap").classList.toggle("hidden", state.pegMode !== "pegged");
+  $("pegOptionsWrap").classList.toggle("hidden", !is2Piece);
   $("customPegDimsWrap").classList.toggle("hidden", $("pegPreset").value !== "custom");
 
   const scanNextBtn = $("btnScanContinue");
   if (scanNextBtn) {
     scanNextBtn.disabled = !state.scanJobId;
     scanNextBtn.title = state.scanJobId
-      ? "Continue to Optional Add-Ons"
+      ? "Continue to Landmarks & IPD Check"
       : "Fuse your face scan first to continue (you can still click any step header to inspect options)";
+  }
+  const lmVerified = !!$("optLandmarksVerified")?.checked;
+  if ($("wrapLandmarksVerified")) {
+    $("wrapLandmarksVerified").classList.toggle("verified", lmVerified);
+  }
+  const lmNextBtn = $("btnLandmarksContinue");
+  if (lmNextBtn) {
+    lmNextBtn.disabled = !state.scanJobId || !lmVerified;
+    lmNextBtn.title = !state.scanJobId
+      ? "Fuse your face scan in Step 2 first"
+      : lmVerified
+        ? "Continue to Optional Add-Ons"
+        : "Verify your 3 landmarks and check the IPD confirmation box above to continue";
   }
 
   const mqNote = $("meshQualityNote");
@@ -675,16 +792,75 @@ const bindSlider = (id, valId, fmt, onChange = null) => {
   el.addEventListener("change", () => commitHistory(`Adjust ${id}`));
   update();
 };
+let solvingTightFit = false;
+async function runAutoSnugTight(showNotification = true) {
+  if (!state.scanJobId || !state.landmarks) return;
+  if (!$("optAutoSnugTight") || !$("optAutoSnugTight").checked) return;
+  if (solvingTightFit) return;
+  solvingTightFit = true;
+  const pill = $("liveStatusPill");
+  if (pill) {
+    pill.textContent = "Solving Tight Fit...";
+    pill.className = "live-pill busy";
+  }
+  try {
+    const res = await api.solveTightFit({
+      scan_job_id: state.scanJobId,
+      landmarks: state.landmarks,
+      config: buildConfigFromUI(),
+    });
+    if (res && Number.isFinite(Number(res.eye_relief_mm))) {
+      const erStr = Number(res.eye_relief_mm).toFixed(1);
+      $("eyeRelief").value = erStr;
+      $("valEyeRelief").textContent = `${erStr} mm`;
+      await updateFaceTransformPreview();
+      scheduleLiveCushionPreview(true);
+      syncDownloadDirtyState();
+      if (showNotification) {
+        const lc = res.lens_clear_mm != null ? ` (+${Number(res.lens_clear_mm).toFixed(1)} mm lens clear)` : "";
+        showToast(`Auto-Snugness: Tight → Eye Relief ${erStr} mm${lc}`);
+      }
+    }
+  } catch (err) {
+    console.error("Auto-Snugness Tight failed:", err);
+    if (showNotification) showToast(`Auto-Snugness error: ${err.message}`);
+  } finally {
+    solvingTightFit = false;
+  }
+}
+
 bindSlider("ipdAudit", "valIpdAudit", (v) => `${v.toFixed(1)} mm`, (v) => { updateLensIpdPreview(v); updateStepSummaryChips(); });
-bindSlider("eyeRelief", "valEyeRelief", (v) => `${v.toFixed(1)} mm`, () => { updateFaceTransformPreview(); scheduleLiveCushionPreview(); });
+$("ipdAudit").addEventListener("change", () => { if ($("optAutoSnugTight")?.checked) runAutoSnugTight(false); });
+bindSlider("eyeRelief", "valEyeRelief", (v) => `${v.toFixed(1)} mm`, () => {
+  if (!solvingTightFit && $("optAutoSnugTight")?.checked) $("optAutoSnugTight").checked = false;
+  updateFaceTransformPreview();
+  scheduleLiveCushionPreview();
+});
 bindSlider("facePitch", "valFacePitch", (v) => `${v.toFixed(1)}°`, () => { updateFaceTransformPreview(); scheduleLiveCushionPreview(); });
+$("facePitch").addEventListener("change", () => { if ($("optAutoSnugTight")?.checked) runAutoSnugTight(false); });
 bindSlider("shiftX", "valShiftX", (v) => v.toFixed(1), () => { updateFaceTransformPreview(); scheduleLiveCushionPreview(); });
+$("shiftX").addEventListener("change", () => { if ($("optAutoSnugTight")?.checked) runAutoSnugTight(false); });
 bindSlider("shiftY", "valShiftY", (v) => v.toFixed(1), () => { updateFaceTransformPreview(); scheduleLiveCushionPreview(); });
+$("shiftY").addEventListener("change", () => { if ($("optAutoSnugTight")?.checked) runAutoSnugTight(false); });
 bindSlider("shiftZ", "valShiftZ", (v) => v.toFixed(1), () => { updateFaceTransformPreview(); scheduleLiveCushionPreview(); });
+if ($("optAutoSnugTight")) {
+  $("optAutoSnugTight").addEventListener("change", () => {
+    if ($("optAutoSnugTight").checked) {
+      runAutoSnugTight(true).then(() => commitHistory("Enable Auto-Snugness: Tight"));
+    } else {
+      commitHistory("Disable Auto-Snugness: Tight");
+    }
+  });
+}
+if ($("optAmvrClearance")) {
+  $("optAmvrClearance").addEventListener("change", () => {
+    if ($("optAutoSnugTight")?.checked) runAutoSnugTight(true);
+  });
+}
 bindSlider("spacerDz", "valSpacerDz", (v) => `${v.toFixed(1)} mm`, () => updateStepSummaryChips());
 bindSlider("wingZShift", "valWingShift", (v) => `${v.toFixed(1)} mm`);
-bindSlider("cushionTarget", "valCushTarget", (v) => `${v.toFixed(1)} mm`);
-bindSlider("mjfWallMm", "valMjfWall", (v) => `${v.toFixed(1)} mm`);
+bindSlider("cushionTarget", "valCushTarget", (v) => `${v.toFixed(1)} mm`, () => scheduleLiveCushionPreview());
+if ($("mjfWallMm")) bindSlider("mjfWallMm", "valMjfWall", (v) => `${v.toFixed(1)} mm`);
 
 // Live Cushion Tuner controls (single source of truth inside the floating tuner!)
 const LIVE_COMFORT_SLIDERS = [
@@ -746,11 +922,26 @@ function scheduleLiveCushionPreview(immediate = false) {
   const isCustom = state.mode === "custom_1piece_tpu" || state.mode === "custom_face";
   if (!isCustom || !state.activeJobId || !state.lastAudit) return;
   if (state.restoringHistory) return;
+  state.livePreviewDirty = true;
+  $("btnApplyLive").classList.remove("hidden");
+  syncDownloadDirtyState();
   clearTimeout(state.livePreviewTimer);
   const pill = $("liveStatusPill");
   pill.textContent = "Updating...";
   pill.className = "live-pill busy";
   state.livePreviewTimer = setTimeout(() => runLiveCushionPreview(), immediate ? 10 : 85);
+}
+
+function updateLiveHairWarning(isWarn, pct) {
+  const box = $("liveHairWarning");
+  const pctEl = $("liveHairPct");
+  if (!box) return;
+  if (isWarn) {
+    if (pctEl) pctEl.textContent = `~${Math.round(Number(pct) || 0)}%`;
+    box.classList.remove("hidden");
+  } else {
+    box.classList.add("hidden");
+  }
 }
 
 async function runLiveCushionPreview() {
@@ -762,13 +953,14 @@ async function runLiveCushionPreview() {
   state.livePreviewAbort = ctrl;
   const pill = $("liveStatusPill");
   try {
-    const { stl: buf, elapsed_ms: ms } = await api.previewCushion({
+    const { stl: buf, elapsed_ms: ms, hair_warning, hair_coverage_pct } = await api.previewCushion({
       config: buildConfigFromUI(),
       scan_job_id: state.scanJobId,
       job_id: state.activeJobId,
       landmarks: state.landmarks,
     }, ctrl.signal);
     if (seq !== state.livePreviewSeq) return; // Superseded by a newer slider value
+    updateLiveHairWarning(hair_warning, hair_coverage_pct);
 
     const is1Piece = state.mode === "custom_1piece_tpu";
     viewer.setLayerSTLBuffer("gen_live_preview", buf, {
@@ -776,6 +968,7 @@ async function runLiveCushionPreview() {
       alpha: 0.94,
       visible: true,
     });
+    syncNoseBlockerVisibility(false);
     // Temporarily hide stale generated cushion/gasket while live preview is active
     for (const lm of state.layerMeta) {
       if (lm.id === "gen_gasket_1piece_tpu" || lm.id === "gen_cushion") {
@@ -784,6 +977,7 @@ async function runLiveCushionPreview() {
     }
     state.livePreviewDirty = true;
     $("btnApplyLive").classList.remove("hidden");
+    syncDownloadDirtyState();
     pill.textContent = `Live · ${Math.round(Number(ms) || 0)} ms`;
     pill.className = "live-pill dirty";
   } catch (err) {
@@ -809,6 +1003,12 @@ $("optHairlineGuard").addEventListener("change", (e) => {
   commitHistory(e.target.checked ? "Enable Hairline Guard" : "Disable Hairline Guard");
   scheduleLiveCushionPreview(true);
 });
+if ($("optNoseFlaps")) {
+  $("optNoseFlaps").addEventListener("change", (e) => {
+    commitHistory(e.target.checked ? "Enable Integrated Light Blocker" : "Disable Integrated Light Blocker");
+    scheduleLiveCushionPreview(true);
+  });
+}
 
 document.querySelectorAll("[data-mat-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -920,7 +1120,21 @@ $("btnFuseScans").addEventListener("click", async () => {
 async function applyScanFusionResult(scanId, rep) {
   setProgress(false, "", 0);
   state.landmarks = structuredClone(rep.landmarks_auto);
+  const ss = rep.sweet_spot_auto || null;
+  state.sweetSpot = ss;
+  state.basePitchDeg = ss && Number.isFinite(Number(ss.base_pitch_deg)) ? Number(ss.base_pitch_deg) : 0.0;
+  $("facePitch").value = "0";
+  if ($("valFacePitch")) $("valFacePitch").textContent = "0.0°";
+  if (ss && Number.isFinite(Number(ss.recommended_eye_relief_mm)) && Number(ss.recommended_eye_relief_mm) > Number($("eyeRelief").value)) {
+    $("eyeRelief").value = Number(ss.recommended_eye_relief_mm).toFixed(1);
+    if ($("valEyeRelief")) $("valEyeRelief").textContent = `${Number($("eyeRelief").value).toFixed(1)} mm`;
+  }
+  updateSweetSpotReadout(ss);
+  if ($("scanAlignStatus")) $("scanAlignStatus").classList.remove("hidden");
+  if ($("landmarksNeedScan")) $("landmarksNeedScan").classList.add("hidden");
   $("fusionStats").classList.remove("hidden");
+  if ($("optLandmarksVerified")) $("optLandmarksVerified").checked = false;
+  if ($("secLandmarks")) $("secLandmarks").classList.remove("step-done");
   if (rep.icp && rep.icp.length > 1) {
     const rmses = rep.icp.filter((x) => x.role === "aligned").map((x) => `${x.rmse_mm}mm`);
     $("statIcp").textContent = `${rep.icp.length} scans fused (RMSE ${rmses.join(", ")})`;
@@ -940,6 +1154,13 @@ async function applyScanFusionResult(scanId, rep) {
   updateLiveEditorVisibility();
   state.lastSnapshot = takeSnapshot();
   viewer.setCameraPreset("face");
+  // Mark Step 2 done & auto-advance directly into focused Step 3: Landmarks & IPD Check
+  if ($("secFaceScan")) $("secFaceScan").classList.add("step-done");
+  if ($("secLandmarks") && !$("secLandmarks").classList.contains("hidden")) {
+    openStepCard($("secLandmarks"));
+    $("secLandmarks").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  updateStepSummaryChips();
 }
 
 async function pollScanFusion(scanId) {
@@ -969,6 +1190,7 @@ function setPickMode(which) {
     }
     viewer.setLayerVisible("ref_ets_L", false);
     viewer.setLayerVisible("ref_ets_R", false);
+    syncNoseBlockerVisibility(true);
     if (state.lastTransform) {
       viewer.setMarker("m_pL", state.lastTransform.pupil_L_headset, [0.0, 0.9, 1.0], 1.45);
       viewer.setMarker("m_pR", state.lastTransform.pupil_R_headset, [0.2, 0.95, 0.45], 1.45);
@@ -989,6 +1211,7 @@ function setPickMode(which) {
     const lR = state.layerMeta.find((x) => x.id === "ref_lens_R");
     viewer.setLayerVisible("ref_ets_L", lL ? lL.visible : true);
     viewer.setLayerVisible("ref_ets_R", lR ? lR.visible : true);
+    syncNoseBlockerVisibility(false);
   }
 }
 
@@ -999,12 +1222,26 @@ document.querySelectorAll(".btn-pick").forEach((b) => {
   });
 });
 
-async function updateFaceTransformPreview() {
+function updateSweetSpotReadout(ss) {
+  const el = $("statSweetSpot");
+  if (!el) return;
+  if (!ss || !Number.isFinite(Number(ss.brow_depth_mm)) || !Number.isFinite(Number(ss.cheek_depth_mm))) {
+    el.textContent = "Auto-leveled";
+    return;
+  }
+  el.textContent = `${Number(ss.brow_depth_mm).toFixed(1)} / ${Number(ss.cheek_depth_mm).toFixed(1)} mm`;
+}
+
+async function updateFaceTransformPreview(opts = {}) {
   if (!state.landmarks) return;
   const usePhotoScale = !!($("optPhotogrammetryScale") && $("optPhotogrammetryScale").checked);
   const knownIpd = usePhotoScale ? Number($("knownIpdMm").value) : null;
+  const solveSweetSpot = !!opts.solveSweetSpot;
   try {
     const d = await api.previewFaceTransform({
+      scan_job_id: state.scanJobId || null,
+      solve_sweet_spot: solveSweetSpot,
+      base_pitch_deg: state.basePitchDeg,
       pupil_L: state.landmarks.pupil_L,
       pupil_R: state.landmarks.pupil_R,
       nose_tip: state.landmarks.nose_tip,
@@ -1014,6 +1251,13 @@ async function updateFaceTransformPreview() {
       known_ipd_mm: knownIpd && Number.isFinite(knownIpd) && knownIpd >= 48 && knownIpd <= 82 ? knownIpd : null,
     });
     state.lastTransform = d;
+    if (d.sweet_spot) {
+      state.sweetSpot = d.sweet_spot;
+      state.basePitchDeg = Number(d.sweet_spot.base_pitch_deg || 0.0);
+      updateSweetSpotReadout(d.sweet_spot);
+    } else if (d.base_pitch_deg != null) {
+      state.basePitchDeg = Number(d.base_pitch_deg);
+    }
     $("statIpd").textContent = `${d.measured_ipd_mm.toFixed(1)} mm`;
     $("statNose").textContent = `${d.nose_to_lens_plane_mm.toFixed(1)} mm`;
     if ($("statIpdScale")) {
@@ -1054,11 +1298,11 @@ function buildConfigFromUI() {
     enable_pod_mount: ambOn && $("optPodMount").checked,
     enable_tundra_mount: $("optTundraMount").checked,
     enable_amvr_clearance: $("optAmvrClearance").checked,
-    print_target: is1Piece ? "fdm" : state.printTarget,
+    print_target: "fdm",
     fit_tolerance: state.fitTolerance,
     mesh_quality: state.meshQuality,
     brow_fastener: state.browFastener,
-    mjf_hollow_wall_mm: Number($("mjfWallMm").value),
+    mjf_hollow_wall_mm: $("mjfWallMm") ? Number($("mjfWallMm").value) : 2.0,
     auto_orient_slicer: $("optAutoOrient").checked,
     flat_print_face: $("optFlatPrintFace").checked,
     ipd_mm: Number($("ipdAudit").value),
@@ -1072,7 +1316,7 @@ function buildConfigFromUI() {
     rear_magnet_depth: Number($("rearMagnetDepth").value),
     spacer_dz_mm: Number($("spacerDz").value),
     wing_z_shift_mm: (ambOn && $("optLedCradles").checked) ? Number($("wingZShift").value) : 0.0,
-    peg_mode: is1Piece ? "velcro_pegless" : state.pegMode,
+    peg_mode: is1Piece ? "velcro_pegless" : "pegged",
     peg_preset: pegPreset,
     peg_count: Number($("pegCount").value),
     peg_neck_d: nd,
@@ -1082,6 +1326,7 @@ function buildConfigFromUI() {
     peg_socket_neck_d: pegPreset === "custom" ? Math.max(nd - 0.2, 1.8) : pp.s_neck,
     peg_socket_head_d: pegPreset === "custom" ? hd : pp.s_head,
     eye_relief_mm: Number($("eyeRelief").value),
+    base_pitch_deg: state.basePitchDeg,
     face_pitch_deg: Number($("facePitch").value),
     shift_xyz: [Number($("shiftX").value), Number($("shiftY").value), Number($("shiftZ").value)],
     cushion_target_mm: Number($("cushionTarget").value),
@@ -1093,21 +1338,104 @@ function buildConfigFromUI() {
     surface_smoothness: Number($("surfaceSmoothness").value) / 100.0,
     symmetry_blend: Number($("symmetryBlend").value) / 100.0,
     hairline_guard: $("optHairlineGuard").checked,
+    enable_nose_flaps: state.mode === "custom_1piece_tpu" && !!($("optNoseFlaps") && $("optNoseFlaps").checked),
+    nose_blocker_type: state.noseBlockerType || "stock",
+    auto_snug_tight: !!($("optAutoSnugTight") && $("optAutoSnugTight").checked),
     brow_text: $("browText").value.replace(/[^\x20-\x7E]/g, "").trim().slice(0, 18),
     build_mold: state.mode === "custom_face" ? true : (state.mode === "stock_2piece" && $("optBuildMold").checked),
     build_fit_check_ring: state.mode === "custom_face" && $("optFitRing").checked,
   };
 }
 
-async function runGenerate() {
-  if ((state.mode === "custom_face" || state.mode === "custom_1piece_tpu") && !state.scanJobId) {
+function setAuditBusy(isBusy) {
+  const liveCard = $("liveEditorCard");
+  const auditDr = $("auditDrawer");
+  const liveBody = $("liveEditorBody");
+  const auditBody = $("auditBody");
+  const btnCancel = $("btnCancelAudit");
+
+  if (isBusy) {
+    if (liveBody && state.savedLiveCollapsed === null) {
+      state.savedLiveCollapsed = liveBody.classList.contains("collapsed");
+      liveBody.classList.add("collapsed");
+      if ($("liveToggleLbl")) $("liveToggleLbl").textContent = "▲ Tune";
+    }
+    if (auditBody && state.savedAuditCollapsed === null) {
+      state.savedAuditCollapsed = auditBody.classList.contains("collapsed");
+      auditBody.classList.add("collapsed");
+      if ($("auditToggleLbl")) $("auditToggleLbl").textContent = "▲ Details";
+    }
+    if (liveCard) liveCard.classList.add("ui-busy-lock");
+    if (auditDr) auditDr.classList.add("ui-busy-lock");
+    if ($("btnGenerate")) $("btnGenerate").disabled = true;
+    if ($("btnAutoFixAll")) $("btnAutoFixAll").disabled = true;
+    if ($("btnApplyLive")) $("btnApplyLive").disabled = true;
+    if (btnCancel) btnCancel.classList.remove("hidden");
+  } else {
+    if (liveCard) liveCard.classList.remove("ui-busy-lock");
+    if (auditDr) auditDr.classList.remove("ui-busy-lock");
+    if (liveBody && state.savedLiveCollapsed !== null) {
+      liveBody.classList.toggle("collapsed", state.savedLiveCollapsed);
+      if ($("liveToggleLbl")) $("liveToggleLbl").textContent = state.savedLiveCollapsed ? "▲ Tune" : "▼ Hide";
+      state.savedLiveCollapsed = null;
+    }
+    if (auditBody && state.savedAuditCollapsed !== null) {
+      auditBody.classList.toggle("collapsed", state.savedAuditCollapsed);
+      if ($("auditToggleLbl")) $("auditToggleLbl").textContent = state.savedAuditCollapsed ? "▲ Details" : "▼ Hide";
+      state.savedAuditCollapsed = null;
+    }
+    if ($("btnGenerate")) $("btnGenerate").disabled = false;
+    if ($("btnAutoFixAll")) $("btnAutoFixAll").disabled = false;
+    if ($("btnApplyLive")) $("btnApplyLive").disabled = false;
+    if (btnCancel) btnCancel.classList.add("hidden");
+  }
+}
+
+function beginAuditOp(kind) {
+  const op = { id: ++state.auditOpSeq, kind, cancelled: false };
+  state.activeAuditOp = op;
+  setAuditBusy(true);
+  return op;
+}
+
+function endAuditOp(op) {
+  if (state.activeAuditOp && state.activeAuditOp.id === op.id) {
+    state.activeAuditOp = null;
+    setAuditBusy(false);
+    setProgress(false, "", 0);
+  }
+}
+
+if ($("btnCancelAudit")) {
+  $("btnCancelAudit").addEventListener("click", () => {
+    if (!state.activeAuditOp) return;
+    state.activeAuditOp.cancelled = true;
+    state.downloadAfterGenerate = false;
+    state.activeAuditOp = null;
+    setProgress(false, "", 0);
+    setAuditBusy(false);
+    showToast("✕ Audit / Auto-Fix cancelled");
+  });
+}
+
+async function runGenerate(existingOp = null) {
+  const isCustomMode = state.mode === "custom_face" || state.mode === "custom_1piece_tpu";
+  if (isCustomMode && !state.scanJobId) {
     state.downloadAfterGenerate = false;
     openStepCard($("secFaceScan"));
     showToast("Upload and fuse a face scan in Step 2 first (or choose Custom Spacer).");
     return;
   }
+  if (isCustomMode && !$("optLandmarksVerified")?.checked) {
+    state.downloadAfterGenerate = false;
+    openStepCard($("secLandmarks"));
+    if ($("secLandmarks")) $("secLandmarks").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    showToast("Verify your 3 landmark dots & IPD in Step 3 and check the confirmation box first.");
+    return;
+  }
+  const validOp = (existingOp && typeof existingOp.id === "number" && "cancelled" in existingOp) ? existingOp : null;
+  const op = validOp || beginAuditOp("generate");
   const cfg = buildConfigFromUI();
-  $("btnGenerate").disabled = true;
   setProgress(true, "Starting parametric CAD & 3D collision audit...", 4);
   try {
     const { job_id, manifest, audit } = await api.generateInterface(
@@ -1116,21 +1444,26 @@ async function runGenerate() {
         scan_job_id: state.scanJobId,
         landmarks: state.landmarks,
       },
-      (stage, pct) => setProgress(true, stage, pct),
+      (stage, pct) => {
+        if (op.cancelled) return;
+        setProgress(true, stage, pct);
+      },
     );
+    if (op.cancelled) return;
     state.activeJobId = job_id;
-    setProgress(false, "", 0);
+    endAuditOp(op);
     await loadJobResultsInto3D(job_id, manifest, audit);
   } catch (err) {
+    if (op.cancelled) return;
     state.downloadAfterGenerate = false;
     alert(`Generation error: ${err.message}`);
-    setProgress(false, "", 0);
+    endAuditOp(op);
   } finally {
-    $("btnGenerate").disabled = false;
+    if (!op.cancelled) endAuditOp(op);
   }
 }
 
-$("btnGenerate").addEventListener("click", runGenerate);
+$("btnGenerate").addEventListener("click", () => runGenerate());
 
 async function loadJobResultsInto3D(jobId, manifest, audit) {
   state.activeJobId = jobId;
@@ -1151,6 +1484,8 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   const jobUrl = (rel, mime = "application/octet-stream") => api.getJobFileUrl(jobId, rel, mime);
   const parts = manifest.parts || {};
   const cfg = manifest.config;
+  const met = manifest.metrics || {};
+  updateLiveHairWarning(!!met.hair_warning, met.hair_coverage_pct || 0);
 
   // Load all visible generated meshes in parallel for snappy 3D display; lazy-load hidden mold/fit-check layers!
   const tasks = [];
@@ -1229,13 +1564,16 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   }
   await Promise.all(tasks);
   if (viewer.layers.has("face_preview")) viewer.setLayerAlpha("face_preview", 0.45);
-  // Restore headset visibility in 3D Result view so the generated interface is shown mounted on Steam Frame
+  // Restore headset & Light Blocker visibility in 3D Result view once the generated facial cushion pops up
   const hsMetaRes = state.layerMeta.find((x) => x.id === "ref_headset");
   if (hsMetaRes) hsMetaRes.visible = true;
   if (viewer.layers.has("ref_headset")) {
     viewer.setLayerVisible("ref_headset", true);
     viewer.setLayerAlpha("ref_headset", 1.0);
   }
+  const ngMetaRes = state.layerMeta.find((x) => x.id === "ref_nose_gasket");
+  if (ngMetaRes) ngMetaRes.visible = true;
+  syncNoseBlockerVisibility(false);
   renderLayerPanel();
 
   renderAuditDrawer(jobId, audit);
@@ -1264,13 +1602,7 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
 
   if (state.downloadAfterGenerate) {
     state.downloadAfterGenerate = false;
-    const a = document.createElement("a");
-    a.href = zipUrl;
-    a.download = audit.zip_bundle || "steam_frame_interface_bundle.zip";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    showToast("⬇ Downloading freshly generated ZIP bundle!");
+    openSlicingTipsModal();
   }
 }
 
@@ -1323,10 +1655,14 @@ function inferAutofix(conflict) {
 }
 
 async function runVerifiedAutofix(jobId, conflictIds = null) {
+  const op = beginAuditOp("autofix");
+  setProgress(true, "⚡ Solving exact 3D collision-free Auto-Fix...", 8);
   showToast("⚡ Solving exact 3D collision-free fix...");
   try {
     const data = await api.autofixJob(jobId, conflictIds);
+    if (op.cancelled) return;
     if (!data.patch || Object.keys(data.patch).length === 0) {
+      endAuditOp(op);
       showToast("No automatic adjustment needed.");
       return;
     }
@@ -1334,11 +1670,14 @@ async function runVerifiedAutofix(jobId, conflictIds = null) {
     commitHistory(`Auto-Fix: ${data.summary}`);
     showToast(`⚡ ${data.summary}`);
     if (state.mode === "stock_spacer" || state.scanJobId) {
-      await runGenerate();
+      await runGenerate(op);
     } else {
-      showToast(`⚡ Applied (${data.summary}) — click Generate`);
+      endAuditOp(op);
+      showToast(`⚡ Applied (${data.summary}) - click Generate`);
     }
   } catch (err) {
+    if (op.cancelled) return;
+    endAuditOp(op);
     alert(`Auto-Fix error: ${err.message}`);
   }
 }
@@ -1349,11 +1688,11 @@ function renderAuditDrawer(jobId, audit) {
   const st = audit.overall_status;
   const nConf = (audit.conflicts || []).length;
   if (st === "pass") {
-    badge.innerHTML = `<span class="dot pass"></span><span>ALL CLEAR — 0 Collision Conflicts (${Number(audit.checks.length) || 0} Checks Passed)</span>`;
+    badge.innerHTML = `<span class="dot pass"></span><span>ALL CLEAR • 0 Collision Conflicts (${Number(audit.checks.length) || 0} Checks Passed)</span>`;
   } else if (st === "warn") {
-    badge.innerHTML = `<span class="dot warn"></span><span>${Number(audit.warnings) || 0} Warning(s) Detected — Click to Inspect in 3D</span>`;
+    badge.innerHTML = `<span class="dot warn"></span><span>${Number(audit.warnings) || 0} Warning(s) Detected • Click to Inspect in 3D</span>`;
   } else {
-    badge.innerHTML = `<span class="dot fail"></span><span>${Number(audit.errors) || 0} COLLISION CONFLICT(S) DETECTED — Shown in Red!</span>`;
+    badge.innerHTML = `<span class="dot fail"></span><span>${Number(audit.errors) || 0} COLLISION CONFLICT(S) DETECTED • Shown in Red!</span>`;
   }
 
   const fixableAll = (audit.conflicts || []).map((c) => inferAutofix(c)).filter(Boolean);
@@ -1435,6 +1774,7 @@ function setViewTab(view) {
       viewer.setLayerVisible("ref_headset", showHs);
       viewer.setLayerAlpha("ref_headset", 0.20);
     }
+    syncNoseBlockerVisibility(true);
     if (state.lastTransform) {
       viewer.setMarker("m_pL", state.lastTransform.pupil_L_headset, [0.0, 0.9, 1.0], 1.45);
       viewer.setMarker("m_pR", state.lastTransform.pupil_R_headset, [0.2, 0.95, 0.45], 1.45);
@@ -1450,6 +1790,7 @@ function setViewTab(view) {
     const lR = state.layerMeta.find((x) => x.id === "ref_lens_R");
     viewer.setLayerVisible("ref_ets_L", lL ? lL.visible : true);
     viewer.setLayerVisible("ref_ets_R", lR ? lR.visible : true);
+    syncNoseBlockerVisibility(false);
   }
   updateLiveEditorVisibility();
 }
@@ -1488,16 +1829,43 @@ $("slicesModal").addEventListener("click", (e) => { if (e.target === $("slicesMo
 // Grey-out Download ZIP on any live edit & intercept clicks to offer 1-click Regenerate & Download
 for (const container of [document.querySelector(".sidebar"), $("liveEditorCard")]) {
   if (!container) continue;
-  container.addEventListener("input", () => syncDownloadDirtyState());
-  container.addEventListener("change", () => syncDownloadDirtyState());
+  const onEdit = () => {
+    if (container === $("liveEditorCard") && state.activeJobId && state.lastAudit && !state.restoringHistory) {
+      state.livePreviewDirty = true;
+      $("btnApplyLive").classList.remove("hidden");
+    }
+    syncDownloadDirtyState();
+  };
+  container.addEventListener("input", onEdit);
+  container.addEventListener("change", onEdit);
 }
+function triggerZipFileDownload() {
+  const btn = $("btnDownloadZip");
+  if (!btn || !btn.href) return;
+  const a = document.createElement("a");
+  a.href = btn.href;
+  a.download = btn.getAttribute("download") || "steam_frame_interface_bundle.zip";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  showToast("⬇ Downloading ZIP bundle!");
+}
+
+function openSlicingTipsModal() {
+  const modal = $("slicingTipsModal");
+  if (modal) {
+    modal.classList.add("show");
+  } else {
+    triggerZipFileDownload();
+  }
+}
+
 $("btnDownloadZip").addEventListener("click", (e) => {
+  e.preventDefault();
   const btn = $("btnDownloadZip");
   if (btn.classList.contains("stale")) {
-    e.preventDefault();
     $("staleZipModal").classList.add("show");
   } else if (btn.classList.contains("has-conflicts")) {
-    e.preventDefault();
     const audit = state.lastAudit || {};
     const confs = audit.conflicts || [];
     const errs = audit.errors || 0;
@@ -1513,6 +1881,8 @@ $("btnDownloadZip").addEventListener("click", (e) => {
     const fixable = confs.some((c) => !!inferAutofix(c));
     $("btnAutofixFromModal").classList.toggle("hidden", !fixable);
     $("conflictZipModal").classList.add("show");
+  } else {
+    openSlicingTipsModal();
   }
 });
 $("btnCancelStaleZip").addEventListener("click", () => $("staleZipModal").classList.remove("show"));
@@ -1521,12 +1891,7 @@ $("staleZipModal").addEventListener("click", (e) => {
 });
 $("btnDownloadOldZip").addEventListener("click", () => {
   $("staleZipModal").classList.remove("show");
-  const a = document.createElement("a");
-  a.href = $("btnDownloadZip").href;
-  a.download = "steam_frame_interface_bundle.zip";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  openSlicingTipsModal();
 });
 $("btnRegenAndDownload").addEventListener("click", () => {
   $("staleZipModal").classList.remove("show");
@@ -1539,17 +1904,21 @@ $("conflictZipModal").addEventListener("click", (e) => {
 });
 $("btnDownloadWithConflicts").addEventListener("click", () => {
   $("conflictZipModal").classList.remove("show");
-  const a = document.createElement("a");
-  a.href = $("btnDownloadZip").href;
-  a.download = "steam_frame_interface_bundle.zip";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  openSlicingTipsModal();
 });
 $("btnAutofixFromModal").addEventListener("click", () => {
   $("conflictZipModal").classList.remove("show");
   if (state.activeJobId) runVerifiedAutofix(state.activeJobId, null);
 });
+if ($("btnCloseSlicingTips")) {
+  $("btnCloseSlicingTips").addEventListener("click", () => $("slicingTipsModal").classList.remove("show"));
+}
+if ($("btnConfirmDownloadZip")) {
+  $("btnConfirmDownloadZip").addEventListener("click", () => {
+    $("slicingTipsModal").classList.remove("show");
+    triggerZipFileDownload();
+  });
+}
 
 function applyConfigToUI(cfg) {
   if (cfg.mode) applyModeUI(cfg.mode, false);
@@ -1560,11 +1929,11 @@ function applyConfigToUI(cfg) {
     if (cfg.enable_wire_routing != null) $("optWireRouting").checked = cfg.enable_wire_routing;
     if (cfg.enable_pod_mount != null) $("optPodMount").checked = cfg.enable_pod_mount;
   }
-  if (cfg.print_target) { state.printTarget = cfg.print_target; setSegmented("segPrintTarget", cfg.print_target); }
+  if (cfg.print_target) { state.printTarget = "fdm"; }
   if (cfg.fit_tolerance) { state.fitTolerance = cfg.fit_tolerance; setSegmented("segFitTolerance", cfg.fit_tolerance); }
   if (cfg.mesh_quality) { state.meshQuality = cfg.mesh_quality; setSegmented("segMeshQuality", cfg.mesh_quality); }
   if (cfg.brow_fastener) { state.browFastener = cfg.brow_fastener; setSegmented("segBrowFastener", cfg.brow_fastener); }
-  if (cfg.mjf_hollow_wall_mm != null) { $("mjfWallMm").value = cfg.mjf_hollow_wall_mm; $("mjfWallMm").dispatchEvent(new Event("input")); }
+  if (cfg.mjf_hollow_wall_mm != null && $("mjfWallMm")) { $("mjfWallMm").value = cfg.mjf_hollow_wall_mm; $("mjfWallMm").dispatchEvent(new Event("input")); }
   if (cfg.auto_orient_slicer != null) $("optAutoOrient").checked = !!cfg.auto_orient_slicer;
   if (cfg.flat_print_face != null) $("optFlatPrintFace").checked = !!cfg.flat_print_face;
   if (cfg.magnet_preset) $("magnetPreset").value = cfg.magnet_preset;
@@ -1573,7 +1942,7 @@ function applyConfigToUI(cfg) {
   if (cfg.rear_magnet_preset) $("rearMagnetPreset").value = cfg.rear_magnet_preset;
   if (cfg.rear_magnet_d != null) $("rearMagnetD").value = cfg.rear_magnet_d;
   if (cfg.rear_magnet_depth != null) $("rearMagnetDepth").value = cfg.rear_magnet_depth;
-  if (cfg.peg_mode) { state.pegMode = cfg.peg_mode; setSegmented("segPegMode", cfg.peg_mode); }
+  if (cfg.peg_mode) { state.pegMode = "pegged"; }
   if (cfg.peg_preset) $("pegPreset").value = cfg.peg_preset;
   if (cfg.peg_count != null) $("pegCount").value = cfg.peg_count;
   if (cfg.peg_neck_d != null) $("pegNeckD").value = cfg.peg_neck_d;
@@ -1590,6 +1959,7 @@ function applyConfigToUI(cfg) {
   if (cfg.enable_amvr_clearance != null) $("optAmvrClearance").checked = cfg.enable_amvr_clearance;
   if (cfg.enable_tundra_mount != null) $("optTundraMount").checked = cfg.enable_tundra_mount;
   if (cfg.eye_relief_mm != null) { $("eyeRelief").value = cfg.eye_relief_mm; $("eyeRelief").dispatchEvent(new Event("input")); }
+  if (cfg.base_pitch_deg != null) { state.basePitchDeg = Number(cfg.base_pitch_deg); }
   if (cfg.face_pitch_deg != null) { $("facePitch").value = cfg.face_pitch_deg; $("facePitch").dispatchEvent(new Event("input")); }
   if (cfg.shift_xyz && cfg.shift_xyz.length >= 3) {
     $("shiftX").value = cfg.shift_xyz[0]; $("shiftX").dispatchEvent(new Event("input"));
@@ -1605,6 +1975,9 @@ function applyConfigToUI(cfg) {
   if (cfg.surface_smoothness != null) $("surfaceSmoothness").value = Math.round(Number(cfg.surface_smoothness) * 100);
   if (cfg.symmetry_blend != null) $("symmetryBlend").value = Math.round(Number(cfg.symmetry_blend) * 100);
   if (cfg.hairline_guard != null) $("optHairlineGuard").checked = !!cfg.hairline_guard;
+  if (cfg.enable_nose_flaps != null && $("optNoseFlaps")) $("optNoseFlaps").checked = !!cfg.enable_nose_flaps;
+  if (cfg.nose_blocker_type != null) setNoseBlockerType(cfg.nose_blocker_type);
+  if (cfg.auto_snug_tight != null && $("optAutoSnugTight")) $("optAutoSnugTight").checked = !!cfg.auto_snug_tight;
   syncLiveControlLabels();
   if (cfg.build_mold != null) $("optBuildMold").checked = cfg.build_mold;
   if (cfg.build_fit_check_ring != null) $("optFitRing").checked = cfg.build_fit_check_ring;
@@ -1640,16 +2013,18 @@ $("cfgFileInput").addEventListener("change", async (e) => {
 
 if ($("btnResetPose")) {
   $("btnResetPose").addEventListener("click", () => {
-    $("eyeRelief").value = "16.5";
-    $("facePitch").value = "5";
+    const recEr = state.sweetSpot && Number.isFinite(Number(state.sweetSpot.recommended_eye_relief_mm))
+      ? Number(state.sweetSpot.recommended_eye_relief_mm) : 16.5;
+    $("eyeRelief").value = recEr.toFixed(1);
+    $("facePitch").value = "0";
     $("shiftX").value = "0";
     $("shiftY").value = "0";
     $("shiftZ").value = "0";
     syncLiveControlLabels();
-    updateFaceTransformPreview();
+    updateFaceTransformPreview({ solveSweetSpot: true });
     scheduleLiveCushionPreview(true);
-    commitHistory("Reset face position to defaults");
-    showToast("Reset face position (16.5 mm relief, +5.0° pitch)");
+    commitHistory("Reset face position to sweet spot");
+    showToast(`Reset to optical sweet spot (${recEr.toFixed(1)} mm relief, 0.0° pitch)`);
   });
 }
 
@@ -1712,9 +2087,26 @@ if ($("btnResetPose")) {
 if ($("optPhotogrammetryScale")) {
   $("optPhotogrammetryScale").addEventListener("change", () => {
     syncConditionalControls();
-    updateFaceTransformPreview();
+    updateStepSummaryChips();
+    updateFaceTransformPreview({ solveSweetSpot: true });
     scheduleLiveCushionPreview(true);
     commitHistory($("optPhotogrammetryScale").checked ? "Enable Photogrammetry IPD Scale" : "Disable Photogrammetry IPD Scale");
+  });
+}
+if ($("btnBackToScan")) {
+  $("btnBackToScan").addEventListener("click", () => {
+    openStepCard($("secFaceScan"));
+  });
+}
+if ($("optLandmarksVerified")) {
+  $("optLandmarksVerified").addEventListener("change", () => {
+    syncConditionalControls();
+    updateStepSummaryChips();
+    if ($("optLandmarksVerified").checked && $("secLandmarks")) {
+      $("secLandmarks").classList.add("step-done");
+    } else if ($("secLandmarks")) {
+      $("secLandmarks").classList.remove("step-done");
+    }
   });
 }
 if ($("knownIpdMm")) {
@@ -1728,7 +2120,7 @@ if ($("knownIpdMm")) {
   $("knownIpdMm").addEventListener("change", () => {
     const v = Math.min(78, Math.max(50, Number($("knownIpdMm").value) || 64));
     $("knownIpdMm").value = v.toFixed(1);
-    updateFaceTransformPreview();
+    updateFaceTransformPreview({ solveSweetSpot: true });
     scheduleLiveCushionPreview(true);
     commitHistory(`Set Known IPD → ${v.toFixed(1)} mm`);
   });

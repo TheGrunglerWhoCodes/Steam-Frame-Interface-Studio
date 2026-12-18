@@ -1,6 +1,6 @@
-# Steam Frame Ambilight Pro — Custom & Generic Facial Interface Generator
+# Steam Frame Ambilight Pro - Custom & Generic Facial Interface Generator
 
-A **100% local, privacy-first** parametric CAD Studio (Web UI + Headless CLI) that lets anyone generate custom face-fitted Valve Steam Frame gaskets OR default stock-shape Ambilight facial interfaces — with multi-scan averaging, independent hardware toggles, customizable pegs/magnets, and an interactive **3D viewer with pulsing red collision conflict highlighting**.
+A **100% local, privacy-first** parametric CAD Studio (Web UI + Headless CLI) that lets anyone generate custom face-fitted Valve Steam Frame gaskets OR default stock-shape Ambilight facial interfaces - with multi-scan averaging, independent hardware toggles, customizable pegs/magnets, and an interactive **3D viewer with pulsing red collision conflict highlighting**.
 
 ---
 
@@ -13,7 +13,7 @@ From the repository root:
 ```
 
 Then open **`http://127.0.0.1:5050`** in your browser.
-All face scans and generated STLs stay **100% on your local machine** — zero cloud upload.
+All face scans and generated STLs stay **100% on your local machine** - zero cloud upload.
 
 ## GitHub Pages Hosting (Zero-Download Browser Version)
 
@@ -32,9 +32,9 @@ Steam Frame Interface Studio also runs **100% client-side on GitHub Pages** (no 
 ## What It Generates
 
 ### 4 Base Build Types
-1. **Custom 1-Piece TPU (`custom_1piece_tpu`):** Single seamless watertight custom face-scan gasket (`gasket_1piece_tpu.stl`) — just print in Foaming TPU or 85A–95A TPU, drop in 6 magnets, and snap on! Works both as a pure comfort gasket (add-ons OFF) or with Ambilight add-ons ON.
+1. **Custom 1-Piece TPU (`custom_1piece_tpu`):** Single seamless watertight custom face-scan gasket (`gasket_1piece_tpu.stl`) - just print in Foaming TPU or 85A–95A TPU, drop in 6 magnets, and snap on! Works both as a pure comfort gasket (add-ons OFF) or with Ambilight add-ons ON.
 2. **Custom 2-Piece (`custom_face`):** Upload 1 to N face scans (`.ply`, `.obj`, `.stl`, `.glb` from iPhone HEGE, EM3D, Polycam, Bellus3D, etc.). Automatically detects units (`m / cm / mm`), ICP-aligns and averages multiple scans with outlier rejection, lets you verify `Left Pupil`, `Right Pupil`, and `Nose Tip` directly in 3D, and builds a custom-contoured 2-piece Carrier + Silicone/TPU Cushion (+ optional 2-part ASA Silicone Mold & 1-piece Fit-Check Ring).
-3. **Stock Cushion Magnetic Spacer (`stock_spacer`):** Default `8.0 mm` straight-Z magnetic spacer that sandwiches between the Valve Steam Frame headset and Valve's **100% unmodified stock facial interface** — no face scan or cushion fabrication required.
+3. **Stock Cushion Magnetic Spacer (`stock_spacer`):** Default `8.0 mm` straight-Z magnetic spacer that sandwiches between the Valve Steam Frame headset and Valve's **100% unmodified stock facial interface** - no face scan or cushion fabrication required.
 4. **Stock-Shape 2-Piece Kit (`stock_2piece`):** Default left-right symmetric Valve stock-contour 2-piece Carrier + Silicone/TPU Cushion (+ optional 2-part ASA Mold).
 
 ### 3 Independent Hardware Feature Toggles (Mix & Match on Any Mode!)
