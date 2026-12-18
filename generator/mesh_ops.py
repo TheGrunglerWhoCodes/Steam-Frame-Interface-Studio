@@ -463,6 +463,30 @@ def decimate_preview_mesh(mesh: SimpleMesh, target_tris: int = 45000) -> SimpleM
     f_mapped = inv[f]
     non_deg = (f_mapped[:, 0] != f_mapped[:, 1]) & (f_mapped[:, 1] != f_mapped[:, 2]) & (f_mapped[:, 2] != f_mapped[:, 0])
     f_new = f_mapped[non_deg].astype(np.int32)
+    if len(f_new):
+        # Drop folded/inverted-winding triangles and zero-area slivers created by voxel collapse
+        f_orig = f[non_deg]
+        fn_orig = np.cross(v[f_orig[:, 1]] - v[f_orig[:, 0]], v[f_orig[:, 2]] - v[f_orig[:, 0]])
+        fn_new = np.cross(v_new[f_new[:, 1]] - v_new[f_new[:, 0]], v_new[f_new[:, 2]] - v_new[f_new[:, 0]])
+        orig_len = np.linalg.norm(fn_orig, axis=1)
+        new_len = np.linalg.norm(fn_new, axis=1)
+        valid = (
+            (new_len > 1e-6)
+            & (orig_len > 1e-12)
+            & ((fn_new * fn_orig).sum(axis=1) > 0.15 * new_len * orig_len)
+        )
+        f_new = f_new[valid]
+    if len(f_new):
+        # Deduplicate unordered vertex triplets so [a,b,c] and [a,c,b] never double-blend in WebGL
+        f_sorted = np.sort(f_new, axis=1)
+        _, uniq_idx = np.unique(f_sorted, axis=0, return_index=True)
+        f_new = f_new[np.sort(uniq_idx)]
+        # Compact any unreferenced vertices
+        used, inv2 = np.unique(f_new.ravel(), return_inverse=True)
+        v_new = v_new[used]
+        f_new = inv2.reshape(-1, 3).astype(np.int32)
+        if c_new is not None:
+            c_new = c_new[used]
     out = SimpleMesh(v_new, f_new, c_new)
     out.compute_vertex_normals()
     return out

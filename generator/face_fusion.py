@@ -819,7 +819,10 @@ def fuse_face_scans(scan_paths: list[str | Path], out_dir: Path,
     fused_path = out_dir / "fused_face_native.ply"
     write_ply(fused_path, fused)
 
-    prev = decimate_preview_mesh(fused, target_tris=26000 if low_mem else 45000)
+    # Spherical fusion already yields a regular, artifact-free quad grid (~37k tris mobile, ~55-62k desktop WASM),
+    # so only decimate when a mesh actually exceeds a clean preview triangle budget.
+    preview_cap = 42000 if low_mem else 68000
+    prev = decimate_preview_mesh(fused, target_tris=preview_cap)
     prev = taubin_smooth(prev, n_iter=4, lam=0.45, mu=-0.48)
     prev_path = out_dir / "fused_face_preview.ply"
     write_ply(prev_path, prev)
