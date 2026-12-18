@@ -195,11 +195,14 @@ def _render_cross_sections(out_dir: Path, primary_tm: trimesh.Trimesh,
                            lens_L: trimesh.Trimesh,
                            lens_R: trimesh.Trimesh,
                            title_str: str,
-                           user_ipd_mm: float = 64.0) -> Path:
+                           user_ipd_mm: float = 64.0,
+                           pupil_L_hs: list[float] | None = None,
+                           pupil_R_hs: list[float] | None = None) -> Path:
     """Render clean 3-panel engineering cross-section PNG (Brow X=0, Mid-Eye Y=0, Pupil X=+IPD/2 or LED Wing X=+56)."""
     fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.8), dpi=110 if IS_PYODIDE else 150)
     fig.patch.set_facecolor("#0f172a")
-    pupil_x = round(0.5 * float(user_ipd_mm or 64.0), 1)
+    half_ipd = 0.5 * float(user_ipd_mm or 64.0)
+    pupil_x = round(float(pupil_L_hs[0]) if pupil_L_hs is not None else half_ipd, 1)
     if dif_L is not None:
         third_slice = ("Left Temple / LED Wing (X = +56)", [56.0, 0.0, 0.0], [1.0, 0.0, 0.0], (2, 1), "Z (mm)", "Y (mm)")
     else:
@@ -221,7 +224,32 @@ def _render_cross_sections(out_dir: Path, primary_tm: trimesh.Trimesh,
     if face_tm is not None:
         layers.append(("Fused Face Scan", face_tm, "#fb7185", 1.6, "-"))
 
-    for ax, (stitle, orig, norm, (ax0, ax1), xl, yl) in zip(axes, slices):
+    eye_centers: list[np.ndarray] = []
+    if face_tm is not None:
+        if pupil_L_hs is not None and pupil_R_hs is not None:
+            eye_centers = [np.asarray(pupil_L_hs, dtype=np.float64), np.asarray(pupil_R_hs, dtype=np.float64)]
+        else:
+            # Estimate cornea Z directly from face vertices near (+/-IPD/2, Y=0) if placement JSON is absent
+            fv = np.asarray(face_tm.vertices, dtype=np.float64)
+            z_est = -12.0
+            near_eye = (np.abs(np.abs(fv[:, 0]) - half_ipd) < 8.0) & (np.abs(fv[:, 1]) < 8.0) & (fv[:, 2] > -60.0)
+            if near_eye.any():
+                z_est = float(np.median(fv[near_eye, 2]))
+            eye_centers = [np.array([+half_ipd, 0.0, z_est]), np.array([-half_ipd, 0.0, z_est])]
+
+    def _eye_mask(pts3: np.ndarray) -> np.ndarray:
+        if not eye_centers or len(pts3) == 0:
+            return np.zeros(len(pts3), dtype=bool)
+        mask = np.zeros(len(pts3), dtype=bool)
+        for ec in eye_centers:
+            dx = (pts3[:, 0] - ec[0]) / 13.5
+            dy = (pts3[:, 1] - ec[1]) / 11.0
+            dz = (pts3[:, 2] - ec[2]) / 18.0
+            mask |= (dx * dx + dy * dy + dz * dz) <= 1.0
+        return mask
+
+    eye_color = "#a855f7"
+    for panel_idx, (ax, (stitle, orig, norm, (ax0, ax1), xl, yl)) in enumerate(zip(axes, slices)):
         ax.set_facecolor("#1e293b")
         ax.set_title(stitle, color="#f8fafc", fontsize=10.5, fontweight="bold", pad=8)
         ax.set_xlabel(xl, color="#cbd5e1", fontsize=9)
@@ -229,15 +257,45 @@ def _render_cross_sections(out_dir: Path, primary_tm: trimesh.Trimesh,
         ax.tick_params(colors="#94a3b8", labelsize=8)
         ax.grid(True, color="#334155", linewidth=0.5, alpha=0.6)
         ax.set_aspect("equal", adjustable="datalim")
+        eye_labeled = False
         for lname, mesh, col, lw, ls in layers:
             sec = mesh.section(plane_origin=orig, plane_normal=norm)
             if sec is None:
                 continue
             first = True
+            is_face = (lname == "Fused Face Scan")
             for ent in sec.entities:
                 pts = sec.vertices[ent.points]
                 ax.plot(pts[:, ax0], pts[:, ax1], color=col, lw=lw, ls=ls, label=lname if first else None)
                 first = False
+                if is_face and panel_idx in (1, 2) and eye_centers and len(pts) >= 2:
+                    # Highlight eye/cornea contour segments in vivid purple so eye-to-lens position pops out
+                    em = _eye_mask(pts)
+                    if em.any():
+                        x_e = np.where(em, pts[:, ax0], np.nan)
+                        y_e = np.where(em, pts[:, ax1], np.nan)
+                        ax.plot(
+                            x_e, y_e, color=eye_color, lw=2.8, solid_capstyle="round", zorder=5,
+                            label="Eyes / Pupils" if not eye_labeled else None,
+                        )
+                        eye_labeled = True
+        if eye_centers:
+            if panel_idx == 1:
+                for ec in eye_centers:
+                    ax.plot(
+                        ec[ax0], ec[ax1], marker="o", markersize=4.8,
+                        color="#c084fc", markeredgecolor="#ffffff", markeredgewidth=0.7, zorder=6,
+                        label="Eyes / Pupils" if not eye_labeled else None,
+                    )
+                    eye_labeled = True
+            elif panel_idx == 2 and dif_L is None:
+                ec = eye_centers[0]
+                ax.plot(
+                    ec[ax0], ec[ax1], marker="o", markersize=4.8,
+                    color="#c084fc", markeredgecolor="#ffffff", markeredgewidth=0.7, zorder=6,
+                    label="Eyes / Pupils" if not eye_labeled else None,
+                )
+                eye_labeled = True
         for sp in ax.spines.values():
             sp.set_color("#475569")
 
@@ -885,7 +943,19 @@ def audit_and_package(out_dir: str | Path, manifest: dict,
     title_str = f"Steam Frame Generator Audit - Mode: {mode} | IPD: {user_ipd:.1f} mm | Conflicts: {len(conflicts)}"
     lens_ets_L = trimesh.util.concatenate([lens_user_L, ets1_user_L])
     lens_ets_R = trimesh.util.concatenate([lens_user_R, ets1_user_R])
-    png_path = _render_cross_sections(out, primary_tm, cushion_tm, face_tm, sg8, dif_L, dif_R, lens_ets_L, lens_ets_R, title_str, user_ipd_mm=user_ipd)
+    pupil_L_hs, pupil_R_hs = None, None
+    fp_path = out / "face_placement.json"
+    if fp_path.exists():
+        try:
+            fp_data = json.load(open(fp_path))
+            pupil_L_hs = fp_data.get("pupil_L_headset")
+            pupil_R_hs = fp_data.get("pupil_R_headset")
+        except Exception:
+            pass
+    png_path = _render_cross_sections(
+        out, primary_tm, cushion_tm, face_tm, sg8, dif_L, dif_R, lens_ets_L, lens_ets_R,
+        title_str, user_ipd_mm=user_ipd, pupil_L_hs=pupil_L_hs, pupil_R_hs=pupil_R_hs,
+    )
 
     # Summary status
     n_err = sum(1 for c in conflicts if c["severity"] == "error")

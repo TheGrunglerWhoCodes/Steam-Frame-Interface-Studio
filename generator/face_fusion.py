@@ -1035,13 +1035,29 @@ def estimate_optimal_headset_pitch(mesh_or_path,
     )
     half_ipd = 0.5 * float(info0["measured_ipd_mm"])
     v0 = (T0[:3, :3] @ verts.T).T + T0[:3, 3]
-    # Keep front facial region and subsample to <= 4,000 pts for ~25 ms WASM solve
+    # Keep front facial region; if brow/forehead triangles are coarse (e.g. FLAME has dense eyes/lips
+    # but 6-8 mm forehead triangles, or low-poly photogrammetry), densify brow/cheek triangles with
+    # edge midpoints + centroids so 5.5 mm brow/cheek disks never starve!
     m_front = (np.abs(v0[:, 0]) <= 64.0) & (v0[:, 1] >= -54.0) & (v0[:, 1] <= 62.0) & (v0[:, 2] >= -55.0)
     vf = v0[m_front]
+    n_brow_v = int(((vf[:, 1] >= 24.0) & (np.abs(vf[:, 0]) <= 46.0)).sum()) if len(vf) > 0 else 0
+    if (n_brow_v < 500 or len(vf) < 3500) and len(m.faces) > 0:
+        f_arr = np.asarray(m.faces, dtype=np.int32)
+        f_front = f_arr[m_front[f_arr].any(axis=1)]
+        if len(f_front) > 0:
+            tv = v0[f_front]
+            mids = np.vstack([
+                0.5 * (tv[:, 0] + tv[:, 1]),
+                0.5 * (tv[:, 1] + tv[:, 2]),
+                0.5 * (tv[:, 2] + tv[:, 0]),
+                (tv[:, 0] + tv[:, 1] + tv[:, 2]) / 3.0,
+            ])
+            mf2 = (np.abs(mids[:, 0]) <= 64.0) & (mids[:, 1] >= -54.0) & (mids[:, 1] <= 62.0) & (mids[:, 2] >= -55.0)
+            vf = np.vstack([vf, mids[mf2]]) if mf2.any() else vf
     if len(vf) < 100:
         vf = v0
-    if len(vf) > 4000:
-        stride = max(1, len(vf) // 4000)
+    if len(vf) > 8000:
+        stride = max(1, len(vf) // 8000)
         vf = vf[::stride]
 
     sx, sy, sz = shift_xyz

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net/pyodide/v0.27.5/ https://cdn.jsdelivr.net/npm/manifold-3d@3.0.0/ https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net/pyodide/v0.27.5/ https://cdn.jsdelivr.net/npm/manifold-3d@3.0.0/ https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/ blob: data:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';" />
   <title>Steam Frame Interface Studio - Custom &amp; Generic Generator</title>
   <link rel="stylesheet" href="./static/styles.css" />
 </head>
@@ -141,85 +141,117 @@
         </div>
       </div>
 
-      <!-- STEP 2: FACE SCAN UPLOAD (Only for Custom 1-Piece TPU & Custom 2-Piece) -->
+      <!-- STEP 2: FACE SCAN (Only for Custom 1-Piece TPU & Custom 2-Piece) -->
       <div class="section" id="secFaceScan" data-step-card data-step-key="scan">
         <div class="section-head">
-          <div class="section-title"><span class="step-num">2</span> Face Scan Upload</div>
+          <div class="section-title"><span class="step-num">2</span> Face Scan</div>
           <div class="step-head-right">
             <span class="step-chip" id="chipStepScan">No scan yet</span>
             <span class="step-chev">▼</span>
           </div>
         </div>
         <div class="step-body">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="font-size:11px; color:var(--muted);">Need help capturing a scan?</span>
+          <div style="display:flex; justify-content:flex-end; align-items:center; margin-bottom:6px;">
             <button type="button" class="btn btn-sm" id="btnOpenScanGuide">ℹ Scan Guide</button>
           </div>
-          <label class="dropzone" id="dropzone" for="scanFileInput">
-            <div>Drop 1 or more face scans, or <b>tap / click to browse</b></div>
-            <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">
-              Accepted filetypes: <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b>
-            </div>
-            <div id="dropzoneLimitsLine" style="font-size:10.5px; color:var(--muted); margin-top:2px;">
-              Max upload: <b>up to 25 scans</b> (<b>1 GB</b> total, <b>250 MB</b>/file • auto-compressed 1-by-1)
-            </div>
-            <div class="file-list" id="scanFileList">No scans selected</div>
-          </label>
-          <input type="file" id="scanFileInput" multiple class="sr-only-input" />
 
-          <!-- Scan Source Mode: Android / Photogrammetry Scale (changes Step 3 options) -->
-          <div class="photogrammetry-box" style="margin-top:8px;">
-            <label class="toggle-row" style="margin-bottom:0; padding:7px 8px;">
-              <input type="checkbox" id="optPhotogrammetryScale" />
-              <div>
-                <div class="t-label">Android / Photogrammetry Scan <span class="beta-tag">(beta)</span></div>
-                <div class="t-desc">Using a photogrammetry app (KIRI Engine, RealityScan, Polycam Photo Mode) instead of iPhone TrueDepth? Step 3 will calibrate scale using your exact known IPD.</div>
-              </div>
-            </label>
+          <!-- 1. Built-In 100% RAM-Only Webcam 3D Face Scanner -->
+          <div class="webcam-launch-box">
+            <div class="scan-option-kicker">Option A • Built-In Webcam</div>
+            <button type="button" class="btn btn-webcam" id="btnOpenWebcamScanner" style="width:100%;">
+              📷 Scan Face with Webcam <span class="beta-tag">(beta)</span>
+            </button>
+            <div class="wc-launch-note">
+              No iPhone? Use your webcam + any gift/library card on your forehead. <b>100% in-browser RAM</b> - zero video ever leaves your device.
+            </div>
           </div>
 
-          <details class="sub-details">
-            <summary>Scan import &amp; fusion options</summary>
-            <div class="field" id="wrapFusionMethod">
-              <label>Surface Fusion Method</label>
-              <select id="scanFusionMethod">
-                <option value="poisson" selected>3D Screened Poisson (Smoothest)</option>
-                <option value="spherical">Spherical Depth Average</option>
-              </select>
-            </div>
-            <div id="browserFusionNote" class="hidden" style="font-size:10.5px; color:var(--muted); margin-bottom:7px; line-height:1.4;">
-              In-browser fusion uses <b>Spherical Depth Averaging</b> with automatic hole-filling, bilateral ripple filtering &amp; Taubin polish.
-            </div>
-            <div class="row-2">
-              <div class="field">
-                <label>Units</label>
-                <select id="scanUnitMode">
-                  <option value="auto" selected>Auto (m/cm/mm)</option>
-                  <option value="m">Meters (iPhone)</option>
-                  <option value="cm">Centimeters</option>
-                  <option value="mm">Millimeters</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>Orientation</label>
-                <select id="scanOrientation">
-                  <option value="y_up_z_fwd" selected>Y-Up, +Z Fwd</option>
-                  <option value="y_up_z_back">Y-Up, -Z Fwd</option>
-                  <option value="z_up_y_neg_fwd">Z-Up, -Y Fwd</option>
-                  <option value="z_up_y_pos_fwd">Z-Up, +Y Fwd</option>
-                </select>
-              </div>
-            </div>
-          </details>
+          <div class="scan-source-divider" role="separator" aria-label="or">
+            <span>OR</span>
+          </div>
 
-          <button class="btn btn-primary" id="btnFuseScans" style="width:100%; margin-top:7px;" disabled>
-            Prepare Facial Scan(s)
-          </button>
+          <!-- 2. Upload iPhone Face ID / TrueDepth 3D Face Scan(s) -->
+          <div class="upload-launch-box">
+            <div class="scan-option-kicker">Option B • Upload 3D Scan Files</div>
+            <label class="dropzone" id="dropzone" for="scanFileInput">
+              <div>Drop 1 or more <b>iPhone Face ID / TrueDepth</b> scans, or <b>tap / click to browse</b></div>
+              <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">
+                Accepted filetypes: <b>.ply</b>, <b>.obj</b>, <b>.stl</b>, <b>.glb</b>, <b>.gltf</b>
+              </div>
+              <div id="dropzoneLimitsLine" style="font-size:10.5px; color:var(--muted); margin-top:2px;">
+                Max upload: <b>up to 25 scans</b> (<b>1 GB</b> total, <b>250 MB</b>/file • auto-compressed 1-by-1)
+              </div>
+              <div class="file-list" id="scanFileList">No scans selected</div>
+            </label>
+            <input type="file" id="scanFileInput" multiple class="sr-only-input" />
+
+            <details class="sub-details">
+              <summary>Scan import &amp; fusion options</summary>
+              <div class="field" id="wrapFusionMethod">
+                <label>Surface Fusion Method</label>
+                <select id="scanFusionMethod">
+                  <option value="poisson" selected>3D Screened Poisson (Smoothest)</option>
+                  <option value="spherical">Spherical Depth Average</option>
+                </select>
+              </div>
+              <div id="browserFusionNote" class="hidden" style="font-size:10.5px; color:var(--muted); margin-bottom:7px; line-height:1.4;">
+                In-browser fusion uses <b>Spherical Depth Averaging</b> with automatic hole-filling, bilateral ripple filtering &amp; Taubin polish.
+              </div>
+              <div class="row-2">
+                <div class="field">
+                  <label>Units</label>
+                  <select id="scanUnitMode">
+                    <option value="auto" selected>Auto (m/cm/mm)</option>
+                    <option value="m">Meters (iPhone)</option>
+                    <option value="cm">Centimeters</option>
+                    <option value="mm">Millimeters</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Orientation</label>
+                  <select id="scanOrientation">
+                    <option value="y_up_z_fwd" selected>Y-Up, +Z Fwd</option>
+                    <option value="y_up_z_back">Y-Up, -Z Fwd</option>
+                    <option value="z_up_y_neg_fwd">Z-Up, -Y Fwd</option>
+                    <option value="z_up_y_pos_fwd">Z-Up, +Y Fwd</option>
+                  </select>
+                </div>
+              </div>
+              <!-- Scan Source Mode: Android / Photogrammetry Scale (changes Step 3 options) -->
+              <div class="photogrammetry-box" style="margin-top:8px;">
+                <label class="toggle-row" style="margin-bottom:0; padding:7px 8px;">
+                  <input type="checkbox" id="optPhotogrammetryScale" />
+                  <div>
+                    <div class="t-label">Android / Photogrammetry Scan <span class="beta-tag">(untested)</span></div>
+                    <div class="t-desc">Using a photogrammetry app (KIRI Engine, RealityScan, Polycam Photo Mode) instead of iPhone TrueDepth? Step 3 will calibrate scale using your exact known IPD.</div>
+                  </div>
+                </label>
+              </div>
+            </details>
+
+            <button class="btn btn-primary" id="btnFuseScans" style="width:100%; margin-top:7px;" disabled>
+              Prepare Facial Scan(s)
+            </button>
+          </div>
 
           <div id="scanAlignStatus" class="hidden" style="margin-top:8px;">
             <div class="pill-metric">
               <span>Scan Alignment</span><b id="statIcp">-</b>
             </div>
+            <div id="wcMultiScanBox" class="wc-multi-scan-box hidden">
+              <div id="wcMultiScanChips" class="wc-multi-scan-chips"></div>
+              <div style="display:flex; gap:6px; margin-top:6px;">
+                <button type="button" class="btn btn-sm btn-webcam" id="btnAddWebcamScan" style="flex:1;">
+                  ➕ Add Another Scan to Average
+                </button>
+                <button type="button" class="btn btn-sm hidden" id="btnClearWebcamScans" title="Clear accumulated webcam scans and start fresh">
+                  ↺ Reset
+                </button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm hidden" id="btnDownloadFaceScan" style="width:100%; margin-top:6px;">
+              ⬇ Download Generated Face Scan (.ply)
+            </button>
           </div>
 
           <div class="step-footer-nav">
@@ -242,7 +274,7 @@
           <div id="landmarksNeedScan" style="font-size:11.5px; color:var(--muted); line-height:1.5; padding:4px 0;">
             Upload and fuse your 3D face scan in <b>Step 2</b> first so you can place and verify your pupil &amp; nose landmarks here.
             <div style="margin-top:8px;">
-              <button type="button" class="btn btn-sm" id="btnBackToScan">← Go to Step 2: Face Scan Upload</button>
+              <button type="button" class="btn btn-sm" id="btnBackToScan">← Go to Step 2: Face Scan</button>
             </div>
           </div>
 
@@ -322,73 +354,10 @@
         </div>
       </div>
 
-      <!-- STEP 4: OPTIONAL ADD-ONS -->
-      <div class="section" id="secAddons" data-step-card data-step-key="addons">
-        <div class="section-head">
-          <div class="section-title"><span class="step-num">4</span> Optional Add-Ons</div>
-          <div class="step-head-right">
-            <span class="step-chip" id="chipStepAddons">None</span>
-            <span class="step-chev">▼</span>
-          </div>
-        </div>
-        <div class="step-body">
-          <label class="toggle-row" style="margin-bottom:8px;">
-            <input type="checkbox" id="optAmvrClearance" />
-            <div>
-              <div class="t-label">AMVR Prescription Insert V1</div>
-              <div class="t-desc">Carve extra inner-rim clearance and audit face &amp; gasket against AMVR v1 Rx lens inserts.</div>
-            </div>
-          </label>
-          <label class="toggle-row" style="margin-bottom:8px;">
-            <input type="checkbox" id="optTundraMount" />
-            <div>
-              <div class="t-label">Tundra Tracker Brow Mount</div>
-              <div class="t-desc">Flat Y=54.50 saddle + 2× M2×2 insert bores + auto-bundles +10 mm honeycomb vented Tundra mount STL (0 supports).</div>
-            </div>
-          </label>
-          <label class="toggle-row toggle-disabled" aria-disabled="true">
-            <input type="checkbox" id="optEnableAmbilight" disabled />
-            <div>
-              <div class="t-label">Ambilight Pro Hardware <span class="beta-tag">(coming soon)</span></div>
-              <div class="t-desc">Hardware is currently in development, come back later for a hotswappable ambilight mod project that gives you a faux increase to your FOV using a custom LED array.</div>
-            </div>
-          </label>
-          <div class="toggle-list hidden" id="ambilightOptionsWrap" style="margin-top:8px; padding-left:10px; border-left:2px solid rgba(0,197,160,0.38);">
-            <label class="toggle-row">
-              <input type="checkbox" id="optLedCradles" />
-              <div>
-                <div class="t-label">LED Array Cradles (Flex Wing v0.5)</div>
-                <div class="t-desc">Open-top lay-in LED cradles + auto-bundles locked SLS diffusers &amp; LightDims template.</div>
-              </div>
-            </label>
-            <label class="toggle-row">
-              <input type="checkbox" id="optWireRouting" />
-              <div>
-                <div class="t-label">Wire Routing &amp; Brow Chutes</div>
-                <div class="t-desc">Recessed rear-brow JST-SH channels + drop-in chutes (X = ±13.8 mm).</div>
-              </div>
-            </label>
-            <label class="toggle-row">
-              <input type="checkbox" id="optPodMount" />
-              <div>
-                <div class="t-label">Forehead Pod Brow Mount (Steam Aero v0.5)</div>
-                <div class="t-desc">Flat Y=54.50 saddle + 2× M2×2 insert bores + auto-bundles updated Steam Aero XIAO Pod STLs (base, aero lid, slider cap, thermal shelf).</div>
-              </div>
-            </label>
-          </div>
-          <div id="browMountSharedHint" class="hidden inline-hint">
-            ℹ Both Tundra Tracker and Forehead Pod share the same top-brow M2 saddle - both STL sets will be bundled in your ZIP so you can swap between them.
-          </div>
-          <div class="step-footer-nav">
-            <button type="button" class="btn-step-next" data-step-next>Continue →</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- STEP 5: HARDWARE, PRINT & OUTPUTS -->
+      <!-- STEP 4: HARDWARE, PRINT & OUTPUTS -->
       <div class="section" id="secHardware" data-step-card data-step-key="hardware">
         <div class="section-head">
-          <div class="section-title"><span class="step-num">5</span> Hardware &amp; Print Outputs</div>
+          <div class="section-title"><span class="step-num">4</span> Hardware &amp; Print Outputs</div>
           <div class="step-head-right">
             <span class="step-chip" id="chipStepHardware">Ø5×3 mm</span>
             <span class="step-chev">▼</span>
@@ -463,14 +432,8 @@
           </div>
         </div>
 
-        <!-- Magnet Fit Tolerance & Mesh Export Quality -->
+        <!-- Mesh Export Quality -->
         <div class="sub-group">
-          <div class="sub-label">Magnet Fit Tolerance</div>
-          <div class="seg-group" id="segFitTolerance" style="margin-bottom:9px;">
-            <button type="button" class="seg-btn" data-val="tight">Tight (-0.10)</button>
-            <button type="button" class="seg-btn active" data-val="standard">Standard</button>
-            <button type="button" class="seg-btn" data-val="loose">Loose (+0.15)</button>
-          </div>
           <div class="sub-label">Mesh Export Quality</div>
           <div class="seg-group" id="segMeshQuality">
             <button type="button" class="seg-btn" data-val="fast">Fast</button>
@@ -485,6 +448,12 @@
         <!-- Slicer & Printability -->
         <div class="sub-group">
           <div class="sub-label">Slicer &amp; Printability</div>
+          <div style="font-size:11px; color:var(--muted); margin-bottom:4px;">Magnet Fit Tolerance</div>
+          <div class="seg-group" id="segFitTolerance" style="margin-bottom:9px;">
+            <button type="button" class="seg-btn" data-val="tight">Tight (-0.10)</button>
+            <button type="button" class="seg-btn active" data-val="standard">Standard</button>
+            <button type="button" class="seg-btn" data-val="loose">Loose (+0.15)</button>
+          </div>
           <div class="toggle-list">
             <label class="toggle-row">
               <input type="checkbox" id="optAutoOrient" />
@@ -738,6 +707,12 @@
                 </div>
               </div>
             </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:6px; flex-wrap:wrap;">
+              <label data-tip="Carves extra inner-rim clearance and audits your face &amp; gasket against AMVR v1 prescription lens inserts." style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd8e6; cursor:pointer;">
+                <input type="checkbox" id="optAmvrClearance" style="accent-color:var(--accent);" />
+                <span>AMVR Prescription Insert V1 <span style="font-size:10px; color:#93c5fd;">(extra lens clearance)</span></span>
+              </label>
+            </div>
           </div>
 
           <!-- TAB B: FACE POSITION (Relocated from Step 2!) -->
@@ -920,21 +895,31 @@
     <div class="welcome-tiers">
       <div class="welcome-tier best">
         <div class="tier-head">
-          <span class="tier-tag best">Optimal</span>
-          <b>iPhone Face ID / TrueDepth Scan (iPhone X+ / iPad Pro)</b>
+          <span class="tier-tag best">Recommended</span>
+          <b>Built-In Webcam 3D Face Scanner (No iPhone Needed!)</b>
         </div>
         <div class="tier-body">
-          The front-facing Face ID infrared sensor captures true millimeter-accurate face geometry right out of the box (use the front scanner, not rear LiDAR on Pro models). Take 2–3 neutral-expression scans with a paid app like <b>Heges</b> or <b>EM3D</b> for best results, and export as <code>.ply</code>, <code>.obj</code>, or <code>.glb</code>.
+          Click <b>Scan Face with Webcam</b> in Step 2 to capture a metric-calibrated 3D face mesh right in your browser using any standard webcam (or phone camera) + a gift/library card pressed flat against your forehead. <b>100% local RAM-only</b> - nothing is ever uploaded or saved externally.
         </div>
       </div>
 
-      <div class="welcome-tier beta">
+      <div class="welcome-tier best">
         <div class="tier-head">
-          <span class="tier-tag beta">Beta</span>
+          <span class="tier-tag best">Highest Precision</span>
+          <b>iPhone Face ID / TrueDepth Scan (iPhone X+ / iPad Pro)</b>
+        </div>
+        <div class="tier-body">
+          Have an iPhone with Face ID? The front-facing infrared sensor captures true millimeter-accurate face geometry right out of the box (use the front scanner, not rear LiDAR on Pro models). Take 2-3 neutral-expression scans with a paid app like <b>Heges</b> or <b>EM3D</b>, export as <code>.ply</code>, <code>.obj</code>, or <code>.glb</code>, and drop them into Step 2.
+        </div>
+      </div>
+
+      <div class="welcome-tier">
+        <div class="tier-head">
+          <span class="tier-tag">Untested</span>
           <b>Android / Photogrammetry (IPD Must be Known)</b>
         </div>
         <div class="tier-body">
-          You can also capture a 3D face mesh with a free-tier photogrammetry app (<b>KIRI Engine</b>, <b>RealityScan</b>, or <b>Polycam Photo Mode</b> - <code>.obj</code>, <code>.ply</code>, or <code>.glb</code>) in even lighting and check <b>Android / Photogrammetry Scan (beta)</b> in Step 2.
+          You can also experiment with a free-tier photogrammetry app (<b>KIRI Engine</b>, <b>RealityScan</b>, or <b>Polycam Photo Mode</b> - <code>.obj</code>, <code>.ply</code>, or <code>.glb</code>) in even lighting and check <b>Android / Photogrammetry Scan (untested)</b> under <b>Scan import &amp; fusion options</b> in Step 2.
           <div class="welcome-ipd-callout">
             ⚠ <b>Your Known IPD is very important:</b> photogrammetry scans do not contain real-world millimeter scale. Entering your IPD and placing the L/R pupil and nose dots accurately is essential so your final print comes out at the correct scale!
           </div>
@@ -954,6 +939,123 @@
       <button type="button" class="btn btn-primary" id="btnStartStudio" style="padding:8px 16px; font-size:12.5px;">
         Got it, Let's Build →
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- Built-In 100% In-Browser RAM-Only Webcam 3D Face Scanner Modal -->
+<div class="modal-backdrop hidden" id="webcamScannerModal">
+  <div class="modal-card wc-modal-card">
+    <div class="wc-head">
+      <div>
+        <div class="welcome-title">Webcam 3D Face Scanner <span class="beta-tag">(beta)</span></div>
+        <div class="wc-privacy-line">🔒 100% in-browser RAM - zero frames uploaded, camera stops immediately after capture, wiped when you close the tab.</div>
+      </div>
+      <div class="wc-head-actions">
+        <select id="wcCameraSelect" class="wc-cam-select hidden" aria-label="Select camera"></select>
+        <button type="button" class="btn btn-sm" id="btnWcClose" aria-label="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="wc-step-bar">
+      <div class="wc-step-pill active" data-wc-step="card">1. Forehead Card Scale</div>
+      <div class="wc-step-pill" data-wc-step="poses">2. Multi-Angle Head Turn</div>
+      <div class="wc-step-pill" data-wc-step="solve">3. Solve &amp; Average</div>
+      <span class="wc-cam-info" id="wcCameraInfo">Initializing camera...</span>
+    </div>
+
+    <div class="wc-stage-wrap">
+      <video id="wcVideo" autoplay playsinline muted class="wc-video-hidden"></video>
+      <canvas id="wcCanvas" class="wc-canvas"></canvas>
+      <div class="wc-status-banner" id="wcStatusBanner">Starting camera &amp; loading local AI vision...</div>
+    </div>
+
+    <!-- Panel: Loading -->
+    <div id="wcPanelLoading" class="wc-panel">
+      <div class="wc-hint">Allow webcam permission when prompted. First launch downloads MediaPipe Vision WASM (~8 MB) locally to your browser.</div>
+    </div>
+
+    <!-- Panel: Card Live -->
+    <div id="wcPanelCardLive" class="wc-panel hidden">
+      <div class="wc-hint">
+        <b>Step 1 - Metric Scale:</b> Remove glasses &amp; pull hair off your forehead. Press any standard card (<b>gift card, library card, transit card, or blank card back</b> - <code>85.6 × 54.0 mm</code>) <b>flat against the center of your forehead</b> right above your eyebrows, center your face in the oval, and click <b>Capture Card</b>.
+      </div>
+      <div class="wc-controls-row">
+        <label class="wc-ipd-field">
+          <span>Optional Known IPD (mm)</span>
+          <input type="number" id="wcKnownIpd" placeholder="e.g. 64.0 (optional)" step="0.5" min="48" max="80" />
+        </label>
+        <button type="button" class="btn btn-primary" id="btnWcCaptureCard" disabled>Capture Forehead Card</button>
+        <button type="button" class="btn btn-sm" id="btnWcSkipCard" title="Skip the forehead card and scale using your entered Known Real IPD">Skip Card (Use IPD)</button>
+      </div>
+    </div>
+
+    <!-- Panel: Card Corner Fine-Tune -->
+    <div id="wcPanelCardAdjust" class="wc-panel hidden">
+      <div class="wc-hint">
+        <b>Align the Straight Edges:</b> Match the solid cyan rounded card outline to your card's <b>4 straight sides</b> (the dots sit at the sharp virtual corners just outside the rounded corners).
+      </div>
+      <div class="wc-card-metrics" id="wcCardMetrics">
+        <span class="wc-metric-pill" id="wcCardRatioPill">Card Ratio: -</span>
+        <span class="wc-metric-pill" id="wcCardIpdPill">Est. IPD: -</span>
+      </div>
+      <div class="wc-controls-row">
+        <button type="button" class="btn btn-sm" id="btnWcCardRetake">↺ Retake</button>
+        <button type="button" class="btn btn-sm" id="btnWcSnapEdges" title="Automatically snap the 4 straight card edges to sub-pixel precision (skips rounded corners)">🧲 Snap Edges</button>
+        <button type="button" class="btn btn-sm" id="btnWcToggleCardBlur" aria-pressed="true" title="Irreversibly pixelates the card interior on screen while keeping all 4 outer straight edges sharp for alignment">🔒 Blur Interior: ON</button>
+        <button type="button" class="btn btn-sm hidden" id="btnWcUndoSnap">↩ Undo Snap</button>
+        <button type="button" class="btn btn-primary" id="btnWcCardConfirm">Edges Look Good → Start Head Scan</button>
+      </div>
+    </div>
+
+    <!-- Panel: Guided Multi-Pose Head Turn -->
+    <div id="wcPanelPoses" class="wc-panel hidden">
+      <div class="wc-hint">
+        <b>Step 2 - Multi-Angle Capture:</b> Remove the card, relax your face (<b>neutral expression</b>), and slowly turn your head left, right, up, and down to fill the ring. Side turns capture your true brow, temple, and nose-bridge depth!
+      </div>
+      <div class="wc-pose-chips" id="wcPoseChips"></div>
+      <div class="wc-controls-row">
+        <button type="button" class="btn btn-sm" id="btnWcRestartPoses">↺ Reset Poses</button>
+        <button type="button" class="btn btn-primary" id="btnWcFinishSolve" disabled>Reconstruct 3D Face</button>
+      </div>
+    </div>
+
+    <!-- Panel: Solving -->
+    <div id="wcPanelSolving" class="wc-panel hidden">
+      <div class="wc-hint" id="wcSolveStage">Camera stopped. Reconstructing metric 3D face mesh in browser RAM...</div>
+      <div class="wc-prog-track"><div class="wc-prog-fill" id="wcSolveFill" style="width:8%"></div></div>
+    </div>
+
+    <!-- Panel: In-Modal Multi-Scan Review & Averaging -->
+    <div id="wcPanelReview" class="wc-panel wc-review-panel hidden">
+      <div class="wc-review-head">
+        <div>
+          <div class="wc-review-title" id="wcReviewTitle">Scan #1 Complete</div>
+          <div class="wc-review-sub" id="wcReviewSub">Camera stopped. Review your metric scale or add another scan to average out small card/framing noise.</div>
+        </div>
+        <div class="wc-review-ipd-badge">
+          <span id="wcReviewIpdLabel">Solved IPD</span>
+          <b id="wcReviewIpdValue">-</b>
+        </div>
+      </div>
+      <div class="wc-card-metrics" id="wcReviewMetrics"></div>
+      <div class="wc-review-warn hidden" id="wcReviewWarn"></div>
+      <div class="wc-multi-scan-box" style="margin-top:4px;">
+        <div style="font-size:11px; color:var(--muted); margin-bottom:5px;" id="wcReviewScansLabel">Accumulated Scans in This Session (100% in-browser RAM):</div>
+        <div class="wc-multi-scan-chips" id="wcReviewChips"></div>
+      </div>
+      <div class="wc-hint" id="wcReviewTip" style="font-size:11.5px;">
+        💡 <b>Tip:</b> Taking <b>2–3 scans</b> averages out small card-alignment &amp; framing jitter (and automatically excludes outlier scans when you take 3+).
+      </div>
+      <div class="wc-controls-row">
+        <button type="button" class="btn btn-sm" id="btnWcReviewReset" title="Discard all scans in this session and start over from Scan #1">↺ Discard &amp; Restart</button>
+        <button type="button" class="btn btn-webcam" id="btnWcReviewAddMore">➕ Scan Again &amp; Average (Scan #2)</button>
+        <button type="button" class="btn btn-primary" id="btnWcReviewAccept">✓ Use This Face Scan → Continue</button>
+      </div>
+    </div>
+
+    <div style="font-size:10px; color:var(--muted); text-align:right; margin-top:4px; opacity:0.85;">
+      Face shape prior powered by <a href="https://flame.is.tue.mpg.de/" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">FLAME 2023 Open</a> (Li et al., SIGGRAPH Asia 2017, MPI-IS • <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">CC-BY-4.0</a>)
     </div>
   </div>
 </div>

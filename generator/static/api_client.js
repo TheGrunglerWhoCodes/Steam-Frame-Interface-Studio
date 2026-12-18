@@ -137,6 +137,11 @@ export class StudioApiClient {
     return new URL(`assets/locked/${filename}`, this.siteBaseUrl).href;
   }
 
+  webcamAssetUrl(filename) {
+    if (this.mode === "flask") return `/api/assets/webcam/${filename}`;
+    return new URL(`assets/webcam_scanner/${filename}`, this.siteBaseUrl).href;
+  }
+
   revokeJobBlobs() {
     for (const u of this._jobBlobUrls) {
       try {
@@ -240,6 +245,27 @@ export class StudioApiClient {
           : null,
       },
     );
+  }
+
+  async reconstructWebcamScan(payload, onProgress) {
+    if (this.mode === "flask") {
+      if (onProgress) onProgress("Reconstructing 3D face mesh from webcam keyframes...", 25);
+      const res = await fetch("/api/scans/webcam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Webcam reconstruction failed");
+      if (onProgress) onProgress("Webcam 3D face scan complete!", 100);
+      return data;
+    }
+
+    if (onProgress && !this.isReady) {
+      onProgress("Waiting for browser CAD engine to finish loading...", 5);
+    }
+    await this.ensureReady();
+    return this._rpc("reconstruct_webcam_scan", payload, { onProgress });
   }
 
   async getScanStatus(scanId) {

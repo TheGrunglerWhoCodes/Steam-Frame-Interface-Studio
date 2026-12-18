@@ -30,6 +30,7 @@ from .engine import (
 )
 from .face_fusion import compute_headset_transform, estimate_optimal_headset_pitch, fuse_face_scans, place_face_in_headset
 from .verify import audit_and_package, solve_tight_eye_relief, solve_verified_autofix
+from .webcam_reconstruct import reconstruct_webcam_face
 
 
 def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = None) -> Flask:
@@ -113,6 +114,23 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
 
         threading.Thread(target=worker, daemon=True).start()
         return jsonify(scan_job_id=scan_id)
+
+    @app.route("/api/scans/webcam", methods=["POST"])
+    def api_scans_webcam():
+        payload = request.get_json(force=True)
+        if not payload or not payload.get("views"):
+            return jsonify(error="No webcam keyframes received."), 400
+        scan_id = uuid.uuid4().hex[:10]
+        sdir = scans_dir / scan_id
+        sdir.mkdir(parents=True, exist_ok=True)
+        try:
+            rep = reconstruct_webcam_face(payload, sdir)
+            with lock:
+                scan_jobs[scan_id] = dict(status="done", stage="Webcam 3D scan complete", progress=100, report=rep, error=None)
+            return jsonify(scan_job_id=scan_id, report=rep)
+        except Exception as e:
+            traceback.print_exc()
+            return jsonify(error=str(e)), 400
 
     @app.route("/api/scans/<scan_id>")
     def api_scan_status(scan_id: str):
@@ -363,6 +381,13 @@ def create_app(jobs_root: Path | None = None, valve_cad_override: Path | None = 
         if len(parts) == 2 and parts[0] == "head_strap":
             return send_from_directory(str(vc["head_strap"]), parts[1])
         return jsonify(error="Asset not found"), 404
+
+    @app.route("/api/assets/webcam/<filename>")
+    def api_webcam_assets(filename: str):
+        wc_dir = GEN_ROOT / "assets" / "webcam_scanner"
+        if (wc_dir / filename).is_file():
+            return send_from_directory(str(wc_dir), filename)
+        return jsonify(error="Webcam asset not found"), 404
 
     @app.route("/api/assets/locked/<filename>")
     def api_locked_assets(filename: str):

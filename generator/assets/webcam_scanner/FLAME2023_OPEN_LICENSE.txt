@@ -1,0 +1,29 @@
+FLAME 2023 Open - License & Attribution Notice
+==============================================
+
+The compact parametric facial shape basis bundled in `flame_face_basis.npz`
+is derived from the FLAME 2023 Open 3D head model provided by the Max Planck
+Institute for Intelligent Systems (MPI-IS).
+
+License:
+  Creative Commons Attribution 4.0 International (CC-BY-4.0)
+  https://creativecommons.org/licenses/by/4.0/
+  https://flame.is.tue.mpg.de/modellicense.html
+
+Required Citation:
+  T. Li, T. Bolkart, M. J. Black, H. Li, and J. Romero,
+  "Learning a model of facial shape and expression from 4D scans,"
+  ACM Transactions on Graphics (Proc. SIGGRAPH Asia), 2017.
+  Project page: http://flame.is.tue.mpg.de
+
+Modifications made for Steam Frame Interface Studio:
+  - Extracted the neutral head template (`v_template`) and top 80 identity
+    PCA shape components (`shapedirs[:, :, :80]`, >98.4% identity variance),
+    converted from meters to millimeters, translated so mid-eye sits at
+    (0, 35, 85) mm, and int16-quantized (<0.002 mm precision) for compact
+    client-side browser RAM execution.
+  - Removed rear eyeball hemispheres and occluded interior eye-socket back
+    walls while preserving front cornea caps for clean VR cross-sectioning.
+  - Embedded MediaPipe 468 barycentric landmark correspondences using the
+    official FLAME MediaPipe 105-landmark embedding plus smooth surface
+    interpolation for outer forehead/temple/cheek/jaw landmarks.

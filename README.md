@@ -8,13 +8,15 @@ Everything runs locally inside your browser using **Pyodide + manifold-3d WebAss
 
 
 ## Features
+- **Built-In Webcam 3D Face Scanner `(beta)`** - no iPhone required. Capture a metric-scaled 3D face mesh right in your browser using any standard webcam (or phone camera) + a standard gift/library card on your forehead (100% in-browser RAM, zero video ever uploaded).
 - **1-Piece TPU** - single seamless watertight STL contoured directly to your 3D face scan, with optional integrated flexible light-blocker flaps.
 - **Custom 2-Piece** - rigid carrier (FDM) + custom silicone cushion with a 2-part mold and optional fit-check STL.
-- **Custom Spacer** - slim magnetic spacer for Valve's unmodified stock facial interface to attach tundra tracker or other accessories to.
-- **Multi-Scan Fusion & Alignment** - supports up to 25 `.ply` / `.obj` / `.stl` / `.glb` / `.gltf` scans on desktop (up to 10 on mobile), automatic sweet-spot tilt balancing, dedicated landmark & IPD verification, and Android / Photogrammetry Known-IPD scale calibration `(beta)`.
-- **Real-Time 3D Collision Audit & Auto-Fix** - checks face-to-lens clearance (including Valve's nasal eye-tracking modules), AMVR Prescription Insert V1 clearance, proximity sensor window, hairline/temple-hair guard, and optional Tundra Tracker / Ambilight Pro brow hardware (coming soon).
+- **Custom Spacer** - slim magnetic spacer for Valve's unmodified stock facial interface to attach accessories to.
+- **Multi-Scan Fusion & Alignment** - supports up to 25 iPhone Face ID / TrueDepth `.ply` / `.obj` / `.stl` / `.glb` / `.gltf` scans on desktop (up to 10 on mobile), automatic sweet-spot tilt balancing, dedicated landmark & IPD verification, and Android / Photogrammetry Known-IPD scale calibration `(untested)`.
+- **Real-Time 3D Collision Audit & Auto-Fix** - checks face-to-lens clearance (including Valve's nasal eye-tracking modules), AMVR Prescription Insert V1 clearance, proximity sensor window, hairline/temple-hair guard, and purple eye-highlighted 2D engineering cross-sections.
 
 
-## Reference CAD Attribution
-Steam Frame reference meshes in `generator/assets/valve_cad/` (headset preview, optics barrels, eye-tracking modules, proximity window, and facial interface mounting geometry) are derived from Valve's official published Steam Frame CAD release (Valve Corporation).
-https://gitlab.steamos.cloud/SteamHardware/SteamFrame
+## Reference CAD & Open-Source Attribution
+- **Valve Steam Frame Reference CAD:** Reference meshes in `generator/assets/valve_cad/` (headset preview, optics barrels, eye-tracking modules, proximity window, and facial interface mounting geometry) are derived from Valve's official published Steam Frame CAD release (Valve Corporation): https://gitlab.steamos.cloud/SteamHardware/SteamFrame
+- **FLAME 2023 Open (`CC-BY-4.0`):** The compact parametric facial shape basis in `generator/assets/webcam_scanner/flame_face_basis.npz` and official MediaPipe landmark embedding are derived from **FLAME 2023 Open** by Tianye Li, Timo Bolkart, Michael J. Black, Hao Li, and Javier Romero (*Max Planck Institute for Intelligent Systems*, SIGGRAPH Asia 2017): https://flame.is.tue.mpg.de/ (see bundled `generator/assets/webcam_scanner/FLAME2023_OPEN_LICENSE.txt`).
+- **Google MediaPipe Tasks Vision (`Apache-2.0`):** Self-hosted `face_landmarker.task` and `selfie_segmenter.tflite` models and `@mediapipe/tasks-vision` WASM runtime: https://github.com/google-ai-edge/mediapipe

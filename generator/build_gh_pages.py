@@ -20,21 +20,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GEN_ROOT = REPO_ROOT / "generator"
 
-LOCKED_ACCESSORY_SOURCES = [
-    # Locked Rev 6 LED Diffusers & LightDims templates
-    (REPO_ROOT / "outputs" / "cad_rev6_final", "diffuser_left_sls_pa12.stl"),
-    (REPO_ROOT / "outputs" / "cad_rev6_final", "diffuser_right_sls_pa12.stl"),
-    (REPO_ROOT / "outputs" / "cad_rev6_final", "lightdims_cut_template.svg"),
-    (REPO_ROOT / "outputs" / "cad_rev6_final", "lightdims_cut_template.dxf"),
-    # Locked Steam Aero XIAO Forehead Pod v0.5 (all 4 parts)
-    (REPO_ROOT / "outputs" / "redux_v0_5" / "cad_pod_xiao", "pod_base_steamframe_103030_redux_v0_5_xiao.stl"),
-    (REPO_ROOT / "outputs" / "redux_v0_5" / "cad_pod_xiao", "pod_lid_logo_vents_redux_v0_5_xiao.stl"),
-    (REPO_ROOT / "outputs" / "redux_v0_5" / "cad_pod_xiao", "switch_slider_cap_redux_v0_5_xiao.stl"),
-    (REPO_ROOT / "outputs" / "redux_v0_5" / "cad_pod_xiao", "forehead_thermal_shelf_redux_v0_5_xiao.stl"),
-    # Locked +10 mm Honeycomb Tundra Tracker Brow Mount
-    (REPO_ROOT / "outputs" / "tundra_brow_mount", "tundra_brow_mount_steamframe.stl"),
-    (REPO_ROOT / "outputs" / "tundra_brow_mount", "tundra_brow_mount_print_flat.stl"),
-]
+# Optional hardware add-on STLs (Ambilight diffusers, Forehead Pod, Tundra mount) are currently
+# excluded from the static web bundle until those hardware add-ons are ready to ship.
+LOCKED_ACCESSORY_SOURCES: list[tuple[Path, str]] = []
 
 PY_MODULES = [
     "__init__.py",
@@ -42,6 +30,7 @@ PY_MODULES = [
     "engine.py",
     "face_fusion.py",
     "verify.py",
+    "webcam_reconstruct.py",
 ]
 
 STATIC_FILES = [
@@ -51,6 +40,7 @@ STATIC_FILES = [
     "api_client.js",
     "pyodide_worker.js",
     "manifold_pyodide.py",
+    "webcam_scanner.js",
     "app.js",
 ]
 
@@ -130,6 +120,23 @@ def build_static_site(out_dir: Path) -> dict:
             "dst": f"generator/assets/locked/{fn}",
         })
 
+    # 6b. Lazy-loaded CC-BY-4.0 FLAME 2023 Open basis & MediaPipe models (~1.5 MB basis, fetched ONLY on click!)
+    webcam_files: list[dict[str, str]] = []
+    wc_src_dir = GEN_ROOT / "assets" / "webcam_scanner"
+    if wc_src_dir.exists():
+        has_flame = (wc_src_dir / "flame_face_basis.npz").exists()
+        active_basis_name = "flame_face_basis.npz" if has_flame else "ict_face_basis.npz"
+        skip_legacy = {"ict_face_basis.npz", "ICT_FACEKIT_LICENSE.txt", "ICT_FACEKIT_CREDITS.md"} if has_flame else set()
+        for p in sorted(wc_src_dir.iterdir()):
+            if not p.is_file() or p.name in skip_legacy:
+                continue
+            _copy(p, out_dir / "assets" / "webcam_scanner" / p.name)
+            if p.name == active_basis_name:
+                webcam_files.append({
+                    "src": f"assets/webcam_scanner/{p.name}",
+                    "dst": f"generator/assets/webcam_scanner/{p.name}",
+                })
+
     # 7. Bundle pure-Python `trimesh` package into a single compressed zip (~580 KB)
     #    so Pyodide never depends on micropip or PyPI at runtime!
     import importlib.util as _importlib_util
@@ -153,6 +160,8 @@ def build_static_site(out_dir: Path) -> dict:
             h.update((out_dir / item["src"]).read_bytes())
     for fn in STATIC_FILES:
         h.update((out_dir / "static" / fn).read_bytes())
+    for item in webcam_files:
+        h.update((out_dir / item["src"]).read_bytes())
     build_id = h.hexdigest()[:12]
 
     # Stamp ?v=<build_id> into built index.html & static ES modules so GitHub Pages pushes take effect immediately
@@ -166,6 +175,7 @@ def build_static_site(out_dir: Path) -> dict:
     app_js_txt = app_js_path.read_text(encoding="utf-8")
     app_js_txt = app_js_txt.replace('./viewer3d.js"', f'./viewer3d.js?v={build_id}"')
     app_js_txt = app_js_txt.replace('./api_client.js"', f'./api_client.js?v={build_id}"')
+    app_js_txt = app_js_txt.replace('./webcam_scanner.js"', f'./webcam_scanner.js?v={build_id}"')
     app_js_path.write_text(app_js_txt, encoding="utf-8")
 
     api_js_path = out_dir / "static" / "api_client.js"
@@ -184,6 +194,7 @@ def build_static_site(out_dir: Path) -> dict:
         "build_id": build_id,
         "files": mount_files,
         "lazy_files": lazy_files,
+        "webcam_files": webcam_files,
     }
     (out_dir / "web_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 

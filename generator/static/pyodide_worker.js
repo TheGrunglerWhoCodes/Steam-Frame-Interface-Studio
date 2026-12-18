@@ -16,6 +16,8 @@ let ready = false;
 let baseUrl = "./";
 let lazyFilesManifest = [];
 let lazyAccessoriesMounted = false;
+let webcamFilesManifest = [];
+let webcamBasisMounted = false;
 let skimageLoaded = false;
 
 function emitStatus(stage, pct) {
@@ -208,6 +210,19 @@ async function ensureLazyAccessoriesMounted(cfg, progressFn = null) {
   lazyAccessoriesMounted = true;
 }
 
+async function ensureWebcamBasisMounted(progressFn = null) {
+  if (webcamBasisMounted || !webcamFilesManifest.length) return;
+  if (progressFn) progressFn("Loading FLAME 2023 Open parametric face model (1.5 MB)...", 6);
+  const fs = pyodide.FS;
+  const buffers = await Promise.all(webcamFilesManifest.map((item) => fetchBytes(item.src, true)));
+  for (let i = 0; i < webcamFilesManifest.length; i++) {
+    const dst = `/app/${webcamFilesManifest[i].dst}`;
+    ensureDir(fs, dst.slice(0, dst.lastIndexOf("/")));
+    fs.writeFile(dst, buffers[i]);
+  }
+  webcamBasisMounted = true;
+}
+
 async function ensureSkimageLoaded(cfg, progressFn = null) {
   if (skimageLoaded) return;
   const needsMjf = !!(
@@ -249,6 +264,7 @@ async function initRuntime(siteBaseUrl) {
     const manifest = await manifestResp.json();
     manifestBuildId = manifest.build_id || "";
     lazyFilesManifest = manifest.lazy_files || [];
+    webcamFilesManifest = manifest.webcam_files || [];
     const filesToMount = manifest.files || [];
     const downloaded = new Array(filesToMount.length);
     const batchSize = 8;
@@ -570,6 +586,19 @@ def _solve_tight_fit(payload_json):
     res = solve_tight_eye_relief(native_ply, lm["pupil_L"], lm["pupil_R"], lm["nose_tip"], cfg)
     gc.collect()
     return json.dumps(res)
+
+def _reconstruct_webcam_scan(scan_id, payload_json, progress_fn):
+    from generator.webcam_reconstruct import reconstruct_webcam_face
+    _prune_old_scans(scan_id)
+    payload = json.loads(payload_json)
+    sdir = SCANS_DIR / scan_id
+    sdir.mkdir(parents=True, exist_ok=True)
+    rep = reconstruct_webcam_face(
+        payload, sdir,
+        progress_cb=lambda s, p: progress_fn(str(s), int(p)),
+    )
+    gc.collect()
+    return json.dumps(rep)
 `);
 
   ready = true;
@@ -659,6 +688,21 @@ self.onmessage = async (ev) => {
         payload.unit_mode || "auto",
         payload.orientation || "y_up_z_fwd",
         payload.fusion_method || "spherical",
+        progressFn,
+      );
+      self.postMessage({ id, ok: true, result: { scan_job_id: scanId, report: JSON.parse(repJson) } });
+      return;
+    }
+
+    if (cmd === "reconstruct_webcam_scan") {
+      const scanId = Math.random().toString(16).slice(2, 12);
+      const progressFn = (stage, pct) => {
+        self.postMessage({ type: "rpc_progress", id, stage, pct });
+      };
+      await ensureWebcamBasisMounted(progressFn);
+      const repJson = pyodide.globals.get("_reconstruct_webcam_scan")(
+        scanId,
+        JSON.stringify(payload || {}),
         progressFn,
       );
       self.postMessage({ id, ok: true, result: { scan_job_id: scanId, report: JSON.parse(repJson) } });

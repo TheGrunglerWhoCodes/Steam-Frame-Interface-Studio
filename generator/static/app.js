@@ -1,5 +1,6 @@
 import { CADViewer3D } from "./viewer3d.js";
 import { StudioApiClient } from "./api_client.js";
+import { WebcamFaceScanner } from "./webcam_scanner.js";
 
 const $ = (id) => document.getElementById(id);
 const api = new StudioApiClient();
@@ -485,13 +486,13 @@ function syncConditionalControls() {
   const isCustom = state.mode === "custom_face" || is1Piece;
   const isSpacer = state.mode === "stock_spacer";
   const is2Piece = state.mode === "custom_face" || state.mode === "stock_2piece";
-  const ambEnabled = $("optEnableAmbilight").checked;
-  const hasLed = ambEnabled && $("optLedCradles").checked;
-  const hasPod = ambEnabled && $("optPodMount").checked;
-  const hasTundra = $("optTundraMount").checked;
+  const ambEnabled = !!$("optEnableAmbilight")?.checked;
+  const hasLed = ambEnabled && !!$("optLedCradles")?.checked;
+  const hasPod = ambEnabled && !!$("optPodMount")?.checked;
+  const hasTundra = !!$("optTundraMount")?.checked;
   const hasBrowMount = hasPod || hasTundra;
 
-  $("ambilightOptionsWrap").classList.toggle("hidden", !ambEnabled);
+  if ($("ambilightOptionsWrap")) $("ambilightOptionsWrap").classList.toggle("hidden", !ambEnabled);
   $("secFaceScan").classList.toggle("hidden", !isCustom);
   if ($("secLandmarks")) $("secLandmarks").classList.toggle("hidden", !isCustom);
   $("wrapCushionDepth").classList.toggle("hidden", !is2Piece);
@@ -504,7 +505,7 @@ function syncConditionalControls() {
     const needsVerify = isCustom && !!state.scanJobId && !$("optLandmarksVerified")?.checked;
     genBtn.classList.toggle("needs-scan", needsScan || needsVerify);
     genBtn.textContent = needsScan
-      ? "Step 2: Upload & Prepare Face Scan →"
+      ? "Step 2: Prepare Face Scan →"
       : needsVerify
         ? "Step 3: Verify Landmarks & IPD →"
         : "Generate & Run 3D Audit";
@@ -567,7 +568,7 @@ function syncConditionalControls() {
     lmNextBtn.title = !state.scanJobId
       ? "Fuse your face scan in Step 2 first"
       : lmVerified
-        ? "Continue to Optional Add-Ons"
+        ? "Continue to Hardware & Print Outputs"
         : "Verify your 3 landmarks and check the IPD confirmation box above to continue";
   }
 
@@ -636,17 +637,19 @@ document.querySelectorAll(".mode-btn").forEach((b) => b.addEventListener("click"
   applyModeUI(b.dataset.mode, true);
   commitHistory(`Switch mode to ${b.textContent.trim().split("\n")[0]}`);
 }));
-$("optEnableAmbilight").addEventListener("change", () => {
-  const on = $("optEnableAmbilight").checked;
-  if (on && !$("optLedCradles").checked && !$("optWireRouting").checked && !$("optPodMount").checked) {
-    $("optLedCradles").checked = true;
-    $("optWireRouting").checked = true;
-    $("optPodMount").checked = true;
-  }
-  syncConditionalControls();
-  syncPodPreviewLayers();
-  commitHistory(on ? "Enable Ambilight add-ons" : "Disable Ambilight add-ons");
-});
+if ($("optEnableAmbilight")) {
+  $("optEnableAmbilight").addEventListener("change", () => {
+    const on = $("optEnableAmbilight").checked;
+    if (on && !$("optLedCradles")?.checked && !$("optWireRouting")?.checked && !$("optPodMount")?.checked) {
+      if ($("optLedCradles")) $("optLedCradles").checked = true;
+      if ($("optWireRouting")) $("optWireRouting").checked = true;
+      if ($("optPodMount")) $("optPodMount").checked = true;
+    }
+    syncConditionalControls();
+    syncPodPreviewLayers();
+    commitHistory(on ? "Enable Ambilight add-ons" : "Disable Ambilight add-ons");
+  });
+}
 
 const POD_AERO_PARTS = [
   { key: "base", file: "pod_base_steamframe_103030_redux_v0_5_xiao.stl?v=aero_v05", label: "Forehead Pod (Steam Aero)", rgb: [0.46, 0.53, 0.64], hex: "#64748b", alpha: 0.78 },
@@ -655,7 +658,7 @@ const POD_AERO_PARTS = [
 ];
 
 async function syncPodPreviewLayers() {
-  const on = $("optEnableAmbilight").checked && $("optPodMount").checked;
+  const on = !!($("optEnableAmbilight")?.checked && $("optPodMount")?.checked);
   if (viewer.layers.has("gen_pod_base")) {
     for (const p of POD_AERO_PARTS) {
       const id = `gen_pod_${p.key}`;
@@ -687,7 +690,7 @@ async function syncPodPreviewLayers() {
 }
 
 async function syncTundraPreviewLayer() {
-  const on = $("optTundraMount").checked;
+  const on = !!$("optTundraMount")?.checked;
   if (viewer.layers.has("gen_tundra")) {
     viewer.setLayerVisible("gen_tundra", on);
     const meta = state.layerMeta.find((x) => x.id === "gen_tundra");
@@ -711,7 +714,9 @@ async function syncTundraPreviewLayer() {
 }
 
 ["optLedCradles", "optWireRouting", "optPodMount", "optTundraMount", "optBuildMold", "optFitRing", "optAmvrClearance", "optAutoOrient", "optFlatPrintFace"].forEach((id) => {
-  $(id).addEventListener("change", () => {
+  const el = $(id);
+  if (!el) return;
+  el.addEventListener("change", () => {
     syncConditionalControls();
     if (id === "optTundraMount") syncTundraPreviewLayer();
     if (id === "optPodMount") syncPodPreviewLayers();
@@ -1171,7 +1176,95 @@ function setProgress(show, stage, pct) {
   $("progressFill").style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
 }
 
+const webcamScanner = new WebcamFaceScanner(api, {
+  onComplete: async ({ scan_job_id, report, all_fits }) => {
+    // Forehead card or entered IPD already outputs true millimeters -> keep photogrammetry override off unless uncalibrated
+    const photoChk = $("optPhotogrammetryScale");
+    if (photoChk && report?.webcam) {
+      const calibrated = !!(report.webcam.card_used || report.webcam.known_ipd_mm);
+      photoChk.checked = !calibrated;
+    }
+    if (Array.isArray(all_fits) && all_fits.length) {
+      state.webcamFits = all_fits;
+    } else if (report?.webcam?.fit_params) {
+      if (!Array.isArray(state.webcamFits)) state.webcamFits = [];
+      state.webcamFits.push(report.webcam.fit_params);
+    }
+    state.scanJobId = scan_job_id;
+    await applyScanFusionResult(scan_job_id, report);
+  },
+  onClose: (reason) => {
+    if (reason) showToast(reason);
+  },
+});
+
+$("btnOpenWebcamScanner")?.addEventListener("click", () => {
+  state.webcamFits = [];
+  webcamScanner.open([]);
+});
+
+$("btnAddWebcamScan")?.addEventListener("click", () => {
+  const prev = Array.isArray(state.webcamFits) ? state.webcamFits : [];
+  webcamScanner.open(prev);
+});
+
+$("btnClearWebcamScans")?.addEventListener("click", () => {
+  state.webcamFits = [];
+  renderWebcamMultiScanChips(null);
+  showToast("Cleared saved webcam scans - next scan starts fresh.");
+});
+
+function renderWebcamMultiScanChips(rep) {
+  const box = $("wcMultiScanBox");
+  const chips = $("wcMultiScanChips");
+  const addBtn = $("btnAddWebcamScan");
+  const clrBtn = $("btnClearWebcamScans");
+  if (!box || !chips) return;
+  const wc = rep?.webcam;
+  if (!wc) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  const fits = Array.isArray(state.webcamFits) ? state.webcamFits : [];
+  const ms = wc.multi_scan;
+  const outliers = new Set(ms?.outlier_indices || []);
+  let html = fits.map((f, i) => {
+    const cls = outliers.has(i) ? "wc-avg-chip outlier" : "wc-avg-chip";
+    const tip = outliers.has(i) ? "Excluded outlier" : `${f.quality_grade || "ok"}`;
+    return `<span class="${cls}" title="${escapeHtml(tip)}">Scan #${i + 1}: ${Number(f.solved_ipd_mm).toFixed(1)} mm</span>`;
+  }).join("");
+  if (ms && ms.count >= 2) {
+    html += `<span class="wc-avg-chip avg">Avg: ${Number(ms.avg_ipd_mm).toFixed(1)} mm (Δ${Number(ms.ipd_spread_mm).toFixed(1)})</span>`;
+  }
+  chips.innerHTML = html;
+  if (addBtn) {
+    addBtn.textContent = fits.length >= 1
+      ? `➕ Add Scan #${fits.length + 1} to Average`
+      : "➕ Add Another Scan to Average";
+  }
+  if (clrBtn) {
+    clrBtn.classList.toggle("hidden", fits.length < 2);
+  }
+}
+
+$("btnDownloadFaceScan")?.addEventListener("click", async () => {
+  if (!state.scanJobId) return;
+  try {
+    const url = await api.getScanFileUrl(state.scanJobId, "fused_face_native.ply");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "steam_frame_webcam_face_scan.ply";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch (err) {
+    alert(`Could not download face scan: ${err.message}`);
+  }
+});
+
 $("btnFuseScans").addEventListener("click", async () => {
+  state.webcamFits = [];
   if (!state.scanFiles.length) return;
   $("btnFuseScans").disabled = true;
   setProgress(true, "Loading face scan(s)...", 5);
@@ -1213,11 +1306,34 @@ async function applyScanFusionResult(scanId, rep) {
   $("fusionStats").classList.remove("hidden");
   if ($("optLandmarksVerified")) $("optLandmarksVerified").checked = false;
   if ($("secLandmarks")) $("secLandmarks").classList.remove("step-done");
-  if (rep.icp && rep.icp.length > 1) {
+  if (rep.webcam) {
+    const wc = rep.webcam;
+    const ms = wc.multi_scan;
+    const cardParts = [];
+    if (wc.card_est_ipd_mm != null) cardParts.push(`Card Est ${wc.card_est_ipd_mm} mm`);
+    if (wc.card_tilt_deg != null) cardParts.push(`tilt ${wc.card_tilt_deg}°`);
+    if (wc.global_scale != null) cardParts.push(`scale ${wc.global_scale}×`);
+    const cardSuffix = cardParts.length ? ` | ${cardParts.join(", ")}` : "";
+    const avgPrefix = ms && ms.count >= 2
+      ? `${ms.inliers}/${ms.count} scans avg (Δ${ms.ipd_spread_mm} mm) • `
+      : "";
+    $("statIcp").textContent = `${avgPrefix}Webcam 3D (${wc.n_views} views, HFOV ${wc.hfov_solved_deg}°, ${wc.landmark_rms_px}px RMS${cardSuffix})`;
+    if (wc.warnings && wc.warnings.length) {
+      showToast(`Webcam scan ready - note: ${wc.warnings[0]}`);
+    } else if (ms && ms.count >= 2) {
+      showToast(`Averaged ${ms.inliers}/${ms.count} webcam scans! IPD ${wc.solved_ipd_mm} mm (spread ${ms.ipd_spread_mm} mm)`);
+    } else {
+      showToast(`Webcam 3D scan complete! IPD ${wc.solved_ipd_mm} mm (Card Est ${wc.card_est_ipd_mm ?? "-"} mm, scale ${wc.global_scale ?? "-"}×)`);
+    }
+  } else if (rep.icp && rep.icp.length > 1) {
     const rmses = rep.icp.filter((x) => x.role === "aligned").map((x) => `${x.rmse_mm}mm`);
     $("statIcp").textContent = `${rep.icp.length} scans fused (RMSE ${rmses.join(", ")})`;
   } else {
     $("statIcp").textContent = `1 scan (${rep.scans[0].detected_unit}, ${rep.fused_tris.toLocaleString()} tris)`;
+  }
+  renderWebcamMultiScanChips(rep);
+  if ($("btnDownloadFaceScan")) {
+    $("btnDownloadFaceScan").classList.toggle("hidden", !rep.webcam);
   }
   const faceUrl = await api.getScanFileUrl(scanId, "fused_face_preview.ply");
   await addSceneLayer("face_preview", faceUrl, "Fused Face Scan", [0.85, 0.74, 0.68], "#e2b8a3", { pickable: true, alpha: 1.0, format: "ply" });
@@ -1380,14 +1496,14 @@ function buildConfigFromUI() {
   const hl = Math.max(1.8, Number($("pegHeadLen").value));
   const is1Piece = state.mode === "custom_1piece_tpu";
   const isSpacer = state.mode === "stock_spacer";
-  const ambOn = $("optEnableAmbilight").checked;
+  const ambOn = !!$("optEnableAmbilight")?.checked;
   return {
     mode: state.mode,
-    enable_led_cradles: ambOn && $("optLedCradles").checked,
-    enable_wire_routing: ambOn && $("optWireRouting").checked,
-    enable_pod_mount: ambOn && $("optPodMount").checked,
-    enable_tundra_mount: $("optTundraMount").checked,
-    enable_amvr_clearance: $("optAmvrClearance").checked,
+    enable_led_cradles: ambOn && !!$("optLedCradles")?.checked,
+    enable_wire_routing: ambOn && !!$("optWireRouting")?.checked,
+    enable_pod_mount: ambOn && !!$("optPodMount")?.checked,
+    enable_tundra_mount: !!$("optTundraMount")?.checked,
+    enable_amvr_clearance: !!$("optAmvrClearance")?.checked,
     print_target: "fdm",
     fit_tolerance: state.fitTolerance,
     mesh_quality: state.meshQuality,
@@ -1405,7 +1521,7 @@ function buildConfigFromUI() {
     rear_magnet_d: Number($("rearMagnetD").value),
     rear_magnet_depth: Number($("rearMagnetDepth").value),
     spacer_dz_mm: Number($("spacerDz").value),
-    wing_z_shift_mm: (ambOn && $("optLedCradles").checked) ? Number($("wingZShift").value) : 0.0,
+    wing_z_shift_mm: (ambOn && !!$("optLedCradles")?.checked) ? Number($("wingZShift").value) : 0.0,
     peg_mode: is1Piece ? "velcro_pegless" : "pegged",
     peg_preset: pegPreset,
     peg_count: Number($("pegCount").value),
@@ -1674,9 +1790,10 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   renderAuditDrawer(jobId, audit);
   updateLiveEditorVisibility();
   const zipUrl = await jobUrl(audit.zip_bundle, "application/zip");
+  const zipDownloadName = formatZipDownloadName();
   if ($("exportActions")) $("exportActions").classList.remove("hidden");
   $("btnDownloadZip").href = zipUrl;
-  $("btnDownloadZip").setAttribute("download", audit.zip_bundle || "steam_frame_interface_bundle.zip");
+  $("btnDownloadZip").setAttribute("download", zipDownloadName);
   $("btnDownloadZip").classList.remove("hidden");
   const slicesUrl = await jobUrl(audit.cross_sections_png, "image/png");
   $("slicesImg").src = api.mode === "flask" ? `${slicesUrl}?t=${Date.now()}` : slicesUrl;
@@ -1944,18 +2061,31 @@ for (const container of [document.querySelector(".sidebar"), $("liveEditorCard")
     if (container === $("liveEditorCard") && state.activeJobId && state.lastAudit && !state.restoringHistory) {
       state.livePreviewDirty = true;
       $("btnApplyLive").classList.remove("hidden");
+      const pill = $("liveStatusPill");
+      if (pill && !pill.classList.contains("busy")) {
+        pill.textContent = "Rebuild needed";
+        pill.className = "live-pill dirty";
+      }
     }
     syncDownloadDirtyState();
   };
   container.addEventListener("input", onEdit);
   container.addEventListener("change", onEdit);
 }
+function formatZipDownloadName() {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `Custom Frame Cushion (${yyyy}-${mm}-${dd}).zip`;
+}
+
 function triggerZipFileDownload() {
   const btn = $("btnDownloadZip");
   if (!btn || !btn.href) return;
   const a = document.createElement("a");
   a.href = btn.href;
-  a.download = btn.getAttribute("download") || "steam_frame_interface_bundle.zip";
+  a.download = btn.getAttribute("download") || formatZipDownloadName();
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -2034,11 +2164,11 @@ if ($("btnConfirmDownloadZip")) {
 function applyConfigToUI(cfg) {
   if (cfg.mode) applyModeUI(cfg.mode, false);
   const anyAmb = !!(cfg.enable_led_cradles || cfg.enable_wire_routing || cfg.enable_pod_mount);
-  if (!$("optEnableAmbilight").disabled && (cfg.enable_led_cradles != null || cfg.enable_wire_routing != null || cfg.enable_pod_mount != null)) {
+  if ($("optEnableAmbilight") && !$("optEnableAmbilight").disabled && (cfg.enable_led_cradles != null || cfg.enable_wire_routing != null || cfg.enable_pod_mount != null)) {
     $("optEnableAmbilight").checked = anyAmb;
-    if (cfg.enable_led_cradles != null) $("optLedCradles").checked = cfg.enable_led_cradles;
-    if (cfg.enable_wire_routing != null) $("optWireRouting").checked = cfg.enable_wire_routing;
-    if (cfg.enable_pod_mount != null) $("optPodMount").checked = cfg.enable_pod_mount;
+    if (cfg.enable_led_cradles != null && $("optLedCradles")) $("optLedCradles").checked = cfg.enable_led_cradles;
+    if (cfg.enable_wire_routing != null && $("optWireRouting")) $("optWireRouting").checked = cfg.enable_wire_routing;
+    if (cfg.enable_pod_mount != null && $("optPodMount")) $("optPodMount").checked = cfg.enable_pod_mount;
   }
   if (cfg.print_target) { state.printTarget = "fdm"; }
   if (cfg.fit_tolerance) { state.fitTolerance = cfg.fit_tolerance; setSegmented("segFitTolerance", cfg.fit_tolerance); }
@@ -2067,8 +2197,8 @@ function applyConfigToUI(cfg) {
   }
   if (cfg.spacer_dz_mm != null) { $("spacerDz").value = cfg.spacer_dz_mm; $("spacerDz").dispatchEvent(new Event("input")); }
   if (cfg.wing_z_shift_mm != null) { $("wingZShift").value = cfg.wing_z_shift_mm; $("wingZShift").dispatchEvent(new Event("input")); }
-  if (cfg.enable_amvr_clearance != null) $("optAmvrClearance").checked = cfg.enable_amvr_clearance;
-  if (cfg.enable_tundra_mount != null) $("optTundraMount").checked = cfg.enable_tundra_mount;
+  if (cfg.enable_amvr_clearance != null && $("optAmvrClearance")) $("optAmvrClearance").checked = cfg.enable_amvr_clearance;
+  if (cfg.enable_tundra_mount != null && $("optTundraMount")) $("optTundraMount").checked = cfg.enable_tundra_mount;
   if (cfg.eye_relief_mm != null) { $("eyeRelief").value = cfg.eye_relief_mm; $("eyeRelief").dispatchEvent(new Event("input")); }
   if (cfg.base_pitch_deg != null) { state.basePitchDeg = Number(cfg.base_pitch_deg); }
   if (cfg.face_pitch_deg != null) { $("facePitch").value = cfg.face_pitch_deg; $("facePitch").dispatchEvent(new Event("input")); }
