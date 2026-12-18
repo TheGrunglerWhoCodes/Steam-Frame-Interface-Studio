@@ -2585,7 +2585,8 @@ def _build_two_piece(cfg: dict, out_dir: Path, sg8: trimesh.Trimesh, sg7: trimes
     phis_deg, dist_tip = st["phi_deg"], st["dist_tip"]
     wb = w0[:, None] + u[None, :] * (w1 - w0)[:, None]
 
-    nt = 73
+    mq_key = str(cfg.get("mesh_quality", "standard")).lower()
+    nt = 73 if (not is_custom or mq_key == "ultra") else (41 if mq_key == "fast" else 57)
     s_u = np.linspace(0.0, 1.0, nt)
     ut = 0.25 * s_u + 0.75 * (0.5 * (1.0 - np.cos(np.pi * s_u)))
 

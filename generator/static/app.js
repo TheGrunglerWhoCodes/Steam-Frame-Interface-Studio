@@ -1577,22 +1577,23 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   const met = manifest.metrics || {};
   updateLiveHairWarning(!!met.hair_warning, met.hair_coverage_pct || 0);
 
-  // Load all visible generated meshes in parallel for snappy 3D display; lazy-load hidden mold/fit-check layers!
-  const tasks = [];
+  // Load generated meshes sequentially on mobile (prevents parallel STL parse RAM spikes in Safari)
+  // and in parallel on desktop for snappy display; lazy-load hidden mold/fit-check layers.
+  const taskFns = [];
   const primKey = ["gasket_1piece_tpu", "spacer_fdm", "spacer_mjf", "carrier_fdm", "carrier_mjf"].find((k) => parts[k]);
   if (primKey) {
     const primLabel =
       primKey === "gasket_1piece_tpu" ? "1-Piece TPU Gasket"
       : primKey.includes("spacer") ? "Magnetic Spacer"
       : "Carrier Frame";
-    tasks.push((async () => addSceneLayer(`gen_${primKey}`, await jobUrl(parts[primKey].file),
+    taskFns.push(async () => addSceneLayer(`gen_${primKey}`, await jobUrl(parts[primKey].file),
       primLabel,
       primKey === "gasket_1piece_tpu" ? [0.22, 0.78, 0.65] : [0.26, 0.72, 0.56],
-      "#34d399", { alpha: 0.94, format: "stl", deferRender: true }))());
+      "#34d399", { alpha: 0.94, format: "stl", deferRender: true }));
   }
   if (parts.cushion_silicone) {
-    tasks.push((async () => addSceneLayer("gen_cushion", await jobUrl(parts.cushion_silicone.file),
-      "Silicone Cushion", [0.95, 0.65, 0.22], "#f59e0b", { alpha: 0.88, format: "stl", deferRender: true }))());
+    taskFns.push(async () => addSceneLayer("gen_cushion", await jobUrl(parts.cushion_silicone.file),
+      "Silicone Cushion", [0.95, 0.65, 0.22], "#f59e0b", { alpha: 0.88, format: "stl", deferRender: true }));
   }
   if (parts.fit_check_ring) {
     registerLazySceneLayer("gen_fitring", "1-Piece Fit-Check Ring", "#818cf8", async () => {
@@ -1613,46 +1614,50 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   if (cfg.enable_led_cradles) {
     const wdz = Number(cfg.wing_z_shift_mm || 0);
     const M = [[1,0,0,0],[0,1,0,0],[0,0,1,-wdz],[0,0,0,1]];
-    tasks.push((async () => {
+    taskFns.push(async () => {
       await addSceneLayer("gen_dif_L", api.lockedAssetUrl("diffuser_left_sls_pa12.stl"), "LED Diffuser (L)", [0.91, 0.47, 0.97], "#e879f9", { alpha: 0.88, deferRender: true });
       viewer.setLayerTransform("gen_dif_L", M);
-    })());
-    tasks.push((async () => {
+    });
+    taskFns.push(async () => {
       await addSceneLayer("gen_dif_R", api.lockedAssetUrl("diffuser_right_sls_pa12.stl"), "LED Diffuser (R)", [0.91, 0.47, 0.97], "#e879f9", { alpha: 0.88, deferRender: true });
       viewer.setLayerTransform("gen_dif_R", M);
-    })());
+    });
   }
   if (cfg.enable_pod_mount) {
     for (const p of POD_AERO_PARTS) {
-      tasks.push(addSceneLayer(`gen_pod_${p.key}`, api.lockedAssetUrl(p.file), p.label, p.rgb, p.hex, { alpha: p.alpha, deferRender: true }));
+      taskFns.push(() => addSceneLayer(`gen_pod_${p.key}`, api.lockedAssetUrl(p.file), p.label, p.rgb, p.hex, { alpha: p.alpha, deferRender: true }));
     }
   }
   if (cfg.enable_tundra_mount) {
-    tasks.push(addSceneLayer("gen_tundra", api.lockedAssetUrl("tundra_brow_mount_steamframe.stl"),
+    taskFns.push(() => addSceneLayer("gen_tundra", api.lockedAssetUrl("tundra_brow_mount_steamframe.stl"),
       "Tundra Tracker Mount", [0.0, 0.77, 0.63], "#00c5a0", { alpha: 0.92, deferRender: true }));
   }
 
   for (const c of audit.conflicts || []) {
     if (!c.stl_file) continue;
     const isErr = c.severity === "error";
-    tasks.push((async () => addSceneLayer(
+    taskFns.push(async () => addSceneLayer(
       `conflict_${c.id}`,
       await jobUrl(c.stl_file),
       `⚠ ${c.title.slice(0, 26)}`,
       isErr ? [1.0, 0.12, 0.25] : [1.0, 0.58, 0.08],
       isErr ? "#ff1e42" : "#f59e0b",
       { isConflict: true, conflictId: c.id, alpha: 0.95, emissive: 0.75, format: "stl", deferRender: true },
-    ))());
+    ));
   }
 
   if ((cfg.mode === "custom_face" || cfg.mode === "custom_1piece_tpu") && !viewer.layers.has("face_preview")) {
-    tasks.push((async () => {
+    taskFns.push(async () => {
       try {
         await addSceneLayer("face_preview", await jobUrl("placed_face_preview.ply"), "Placed Face Scan", [0.85, 0.74, 0.68], "#e2b8a3", { alpha: 0.45, format: "ply", deferRender: true });
       } catch (_) {}
-    })());
+    });
   }
-  await Promise.all(tasks);
+  if (isMobileViewport() || IS_MOBILE_OS) {
+    for (const fn of taskFns) await fn();
+  } else {
+    await Promise.all(taskFns.map((fn) => fn()));
+  }
   if (viewer.layers.has("face_preview")) viewer.setLayerAlpha("face_preview", 0.45);
   // Restore headset & Light Blocker visibility in 3D Result view once the generated facial cushion pops up
   const hsMetaRes = state.layerMeta.find((x) => x.id === "ref_headset");
@@ -2379,7 +2384,7 @@ window.addEventListener("resize", () => {
 });
 
 // Default to Fast mesh quality on mobile touch devices to avoid browser WASM RAM pressure
-if (isMobileViewport() && navigator.maxTouchPoints > 0) {
+if (IS_MOBILE_OS || (isMobileViewport() && navigator.maxTouchPoints > 0)) {
   state.meshQuality = "fast";
   document.querySelectorAll("#segMeshQuality .seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.val === "fast");

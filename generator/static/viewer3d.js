@@ -204,7 +204,8 @@ function computeAutoSmoothNormals(pos, creaseDeg = 42) {
   // Zero-allocation linked-list spatial hash keyed by quantized 0.01 mm position
   const head = new Map();
   const next = new Int32Array(nVerts);
-  const vKeys = new Array(nVerts);
+  const vKeys = new Float64Array(nVerts);
+  let fallbackKeys = null;
   for (let v = 0; v < nVerts; v++) {
     const k3 = v * 3;
     const x = pos[k3], y = pos[k3 + 1], z = pos[k3 + 2];
@@ -214,10 +215,13 @@ function computeAutoSmoothNormals(pos, creaseDeg = 42) {
       const qy = Math.round(y * 100) + 65536;
       const qz = Math.round(z * 100) + 65536;
       key = (qx * 131072 + qy) * 131072 + qz;
+      vKeys[v] = key;
     } else {
+      if (!fallbackKeys) fallbackKeys = new Map();
       key = `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
+      vKeys[v] = -1;
+      fallbackKeys.set(v, key);
     }
-    vKeys[v] = key;
     const prev = head.get(key);
     next[v] = prev === undefined ? -1 : prev;
     head.set(key, v);
@@ -228,7 +232,8 @@ function computeAutoSmoothNormals(pos, creaseDeg = 42) {
     const t = (v / 3) | 0;
     const nx0 = unx[t], ny0 = uny[t], nz0 = unz[t];
     let sx = fnx[t], sy = fny[t], sz = fnz[t];
-    let j = head.get(vKeys[v]);
+    const vk = vKeys[v];
+    let j = head.get(vk === -1 && fallbackKeys ? fallbackKeys.get(v) : vk);
     let steps = 0;
     while (j !== -1 && steps < 64) {
       const t2 = (j / 3) | 0;
