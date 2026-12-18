@@ -1713,13 +1713,14 @@ input[type="checkbox"]:checked::after {
 .wc-stage-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 52dvh;
+  flex-shrink: 0;
+  min-height: 180px;
   background: #060c13;
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid rgba(148, 163, 184, 0.26);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
 }
@@ -1727,35 +1728,63 @@ input[type="checkbox"]:checked::after {
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 100%;
+  max-height: 48dvh;
   touch-action: none;
   display: block;
 }
-@media (max-width: 720px) {
-  .wc-stage-wrap {
-    aspect-ratio: 3 / 4;
-    max-height: 56dvh;
-  }
-  .wc-modal-card {
-    padding: 12px 12px;
-    gap: 8px;
-  }
-}
 .wc-status-banner {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
-  background: rgba(7, 16, 26, 0.86);
-  backdrop-filter: blur(6px);
-  border: 1px solid rgba(0, 197, 160, 0.42);
+  width: 100%;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  background: rgba(7, 16, 26, 0.94);
+  border-top: 1px solid rgba(0, 197, 160, 0.38);
   color: #e6fff9;
   font-size: 12px;
   font-weight: 600;
   text-align: center;
   padding: 7px 12px;
-  border-radius: 8px;
   pointer-events: none;
+}
+@media (max-width: 720px) {
+  .wc-modal-card {
+    padding: 10px 10px;
+    gap: 6px;
+  }
+  .wc-privacy-line {
+    font-size: 10px;
+    line-height: 1.3;
+  }
+  .wc-step-bar {
+    gap: 4px;
+  }
+  .wc-step-pill {
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+  .wc-cam-info {
+    font-size: 9.5px;
+    margin-left: 0;
+    width: 100%;
+  }
+  .wc-stage-wrap {
+    min-height: 150px;
+  }
+  .wc-canvas {
+    max-height: 45dvh;
+  }
+  .wc-status-banner {
+    font-size: 11px;
+    padding: 5px 8px;
+    line-height: 1.3;
+  }
+  .wc-hint {
+    font-size: 10.5px;
+    line-height: 1.35;
+  }
+  .wc-pose-chip {
+    font-size: 9.5px;
+    padding: 2px 6px;
+  }
 }
 .wc-panel {
   display: flex;

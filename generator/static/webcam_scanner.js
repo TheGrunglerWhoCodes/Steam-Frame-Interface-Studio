@@ -1181,6 +1181,7 @@ export class WebcamFaceScanner {
     this.imgH = this.video.videoHeight || 720;
     this.canvas.width = this.imgW;
     this.canvas.height = this.imgH;
+    this.canvas.style.aspectRatio = `${this.imgW} / ${this.imgH}`;
     this.offCanvas.width = this.imgW;
     this.offCanvas.height = this.imgH;
 
@@ -1498,13 +1499,38 @@ export class WebcamFaceScanner {
 
     const cx = this.imgW * 0.5;
     const cy = this.imgH * 0.5;
-    const rx = Math.min(this.imgW * 0.34, this.imgH * 0.27);
-    const ry = Math.min(this.imgH * 0.36, this.imgW * 0.46);
+    const minDim = Math.min(this.imgW, this.imgH);
+    const isCompact = IS_IOS_OR_MOBILE || window.innerWidth <= 720 || this.imgW < this.imgH;
+    const dispW = this.canvas?.clientWidth || this.imgW;
+    const cssScale = Math.max(0.25, Math.min(1.5, dispW / Math.max(this.imgW, 1)));
+
+    // Compute guaranteed-visible compass ring geometry first so the inner framing oval always fits cleanly inside it
+    const doneLW = Math.max(5, Math.min(11, Math.round(minDim * (isCompact ? 0.014 : 0.013))));
+    const idleLW = Math.max(3, Math.round(doneLW * 0.52));
+    const fontPx = Math.max(
+      11,
+      Math.min(Math.round(minDim * 0.036), Math.round((isCompact ? 10.5 : 12) / cssScale)),
+    );
+    ctx.save();
+    ctx.font = `bold ${fontPx}px system-ui, -apple-system, sans-serif`;
+    const maxLblW = ctx.measureText("✓ R 50°").width;
+    const lblGap = doneLW * 0.5 + Math.max(5, fontPx * 0.38);
+    const edgePad = Math.max(8, Math.round(minDim * 0.02));
+    const maxR_x = cx - edgePad - lblGap - maxLblW;
+    const maxR_y = cy - edgePad - lblGap - fontPx;
+    const nomR = minDim * (isCompact ? 0.28 : 0.36);
+    const R = Math.max(minDim * 0.18, Math.min(nomR, maxR_x, maxR_y));
+
+    let rx = Math.min(this.imgW * (isCompact ? 0.26 : 0.32), this.imgH * 0.25);
+    let ry = Math.min(this.imgH * (isCompact ? 0.31 : 0.35), this.imgW * 0.36);
+    if (this.phase === "poses") {
+      rx = Math.min(rx, R * 0.68);
+      ry = Math.min(ry, R * 0.84);
+    }
 
     // Centered oval framing guide (keeps face inside middle 50% of lens to kill radial distortion!)
-    ctx.save();
     ctx.strokeStyle = lmPx && this._isCenteredInLens(lmPx) ? "rgba(0, 210, 175, 0.78)" : "rgba(255, 195, 65, 0.80)";
-    ctx.lineWidth = 3;
+    ctx.lineWidth = isCompact ? 2.5 : 3;
     ctx.setLineDash([10, 7]);
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
@@ -1561,8 +1587,7 @@ export class WebcamFaceScanner {
 
     if (this.phase === "poses") {
       // Draw intuitive 8-segment outer compass ring (Up at 12:00, Down at 6:00, R turns on right, L turns on left)
-      // while the center dashed oval turns solid green once Front is captured!
-      const R = Math.min(this.imgW, this.imgH) * 0.42;
+      // sized strictly inside the safe drawable box so all 8 arcs & labels stay 100% visible on mobile & desktop!
       const segs = [
         { id: "pitch_up",   lbl: "UP",   ang: -Math.PI / 2 },
         { id: "yaw_R25",    lbl: "R 22°",ang: -Math.PI / 4 },
@@ -1579,16 +1604,16 @@ export class WebcamFaceScanner {
       // Center oval turns solid green once "front" is captured
       if (this.capturedViews.has("front")) {
         ctx.strokeStyle = "#00e5a8";
-        ctx.lineWidth = 4;
+        ctx.lineWidth = isCompact ? 3 : 4;
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      const fontPx = Math.max(11, Math.round(Math.min(this.imgW, this.imgH) * 0.018));
-      ctx.font = `bold ${fontPx}px system-ui, sans-serif`;
+      ctx.font = `bold ${fontPx}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      ctx.lineJoin = "round";
 
       for (const s of segs) {
         const a0 = s.ang - span * 0.5 + gap * 0.5;
@@ -1597,15 +1622,24 @@ export class WebcamFaceScanner {
         const hold = !done ? (this.poseHoldCounters.get(s.id) || 0) : 0;
         ctx.beginPath();
         ctx.arc(cx, cy, R, a0, a1);
-        ctx.lineWidth = done ? 10 : hold > 0 ? 10 : 5;
-        ctx.strokeStyle = done ? "#00e5a8" : hold > 0 ? "#ffd166" : "rgba(180, 200, 220, 0.32)";
+        ctx.lineWidth = done || hold > 0 ? doneLW : idleLW;
+        ctx.strokeStyle = done ? "#00e5a8" : hold > 0 ? "#ffd166" : "rgba(180, 200, 220, 0.36)";
         ctx.stroke();
 
-        // Crisp label right outside each arc so you always know which turn fills which arc!
-        const lx = cx + Math.cos(s.ang) * (R + fontPx * 1.45);
-        const ly = cy + Math.sin(s.ang) * (R + fontPx * 1.15);
-        ctx.fillStyle = done ? "#6ee7d2" : hold > 0 ? "#ffd166" : "rgba(215, 228, 240, 0.78)";
-        ctx.fillText(done ? `✓ ${s.lbl}` : s.lbl, lx, ly);
+        // Uniformly spaced crisp label with dark halo right outside each arc (guaranteed inside canvas bounds)
+        const txt = done ? `✓ ${s.lbl}` : s.lbl;
+        const tw = ctx.measureText(txt).width;
+        const cosA = Math.cos(s.ang);
+        const sinA = Math.sin(s.ang);
+        const halfProj = 0.5 * Math.abs(cosA) * tw + 0.5 * Math.abs(sinA) * fontPx;
+        const rLbl = R + lblGap + halfProj;
+        const lx = Math.max(tw * 0.5 + 4, Math.min(this.imgW - tw * 0.5 - 4, cx + cosA * rLbl));
+        const ly = Math.max(fontPx * 0.6 + 4, Math.min(this.imgH - fontPx * 0.6 - 4, cy + sinA * rLbl));
+        ctx.lineWidth = Math.max(2.5, fontPx * 0.22);
+        ctx.strokeStyle = "rgba(6, 12, 19, 0.85)";
+        ctx.strokeText(txt, lx, ly);
+        ctx.fillStyle = done ? "#6ee7d2" : hold > 0 ? "#ffd166" : "rgba(225, 236, 248, 0.90)";
+        ctx.fillText(txt, lx, ly);
       }
 
       if (lmPx) {
