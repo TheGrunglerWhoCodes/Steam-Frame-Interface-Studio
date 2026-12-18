@@ -585,13 +585,18 @@
         <button class="btn btn-sm" id="btnUndo" title="Undo (Ctrl+Z)" disabled>↩ Undo</button>
         <button class="btn btn-sm" id="btnRedo" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>↪ Redo</button>
       </div>
-      <div class="toolbar-group">
-        <button class="btn btn-sm" data-cam="iso">Iso</button>
-        <button class="btn btn-sm" data-cam="front">Front</button>
-        <button class="btn btn-sm" data-cam="back">Eye Side</button>
-        <button class="btn btn-sm" data-cam="side">Side</button>
-        <button class="btn btn-sm" data-cam="top">Top</button>
-        <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; margin-left:6px; cursor:pointer; color:#fecdd3;">
+      <div class="toolbar-group" id="camToolbarGroup">
+        <div class="cam-views-dropdown" id="camViewsDropdown">
+          <button type="button" class="btn btn-sm cam-views-toggle" id="btnCamViews" aria-expanded="false">Views ▾</button>
+          <div class="cam-views-menu" id="camViewsMenu">
+            <button class="btn btn-sm" data-cam="iso">Iso</button>
+            <button class="btn btn-sm" data-cam="front">Front</button>
+            <button class="btn btn-sm" data-cam="back">Eye Side</button>
+            <button class="btn btn-sm" data-cam="side">Side</button>
+            <button class="btn btn-sm" data-cam="top">Top</button>
+          </div>
+        </div>
+        <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; margin-left:6px; cursor:pointer; color:#fecdd3; white-space:nowrap;">
           <input type="checkbox" id="chkXrayConflicts" checked style="accent-color:#ff2e4c;" />
           X-Ray Conflicts
         </label>
@@ -772,12 +777,18 @@
 
 <!-- Cross-Section PNG Modal -->
 <div class="modal-backdrop" id="slicesModal">
-  <div class="modal-card">
-    <div style="display:flex; justify-content:space-between; align-items:center;">
+  <div class="modal-card slices-modal-card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <b>2D Engineering Cross-Section Audit</b>
-      <button class="btn btn-sm" id="btnCloseModal">Close</button>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <a class="btn btn-sm slices-fullsize-link" id="btnSlicesFullSize" href="#" target="_blank" rel="noopener noreferrer">⤢ Full Size</a>
+        <button class="btn btn-sm" id="btnCloseModal">Close</button>
+      </div>
     </div>
-    <img id="slicesImg" src="" alt="Cross sections" />
+    <div class="slices-mobile-hint">↔ Swipe left / right to inspect all 3 panels (Brow • Horizontal Eye • Left Pupil)</div>
+    <div class="slices-scroll-wrap">
+      <img id="slicesImg" src="" alt="Cross sections" />
+    </div>
   </div>
 </div>
 

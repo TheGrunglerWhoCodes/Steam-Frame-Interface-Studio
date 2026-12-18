@@ -1796,7 +1796,9 @@ async function loadJobResultsInto3D(jobId, manifest, audit) {
   $("btnDownloadZip").setAttribute("download", zipDownloadName);
   $("btnDownloadZip").classList.remove("hidden");
   const slicesUrl = await jobUrl(audit.cross_sections_png, "image/png");
-  $("slicesImg").src = api.mode === "flask" ? `${slicesUrl}?t=${Date.now()}` : slicesUrl;
+  const resolvedSlicesUrl = api.mode === "flask" ? `${slicesUrl}?t=${Date.now()}` : slicesUrl;
+  $("slicesImg").src = resolvedSlicesUrl;
+  if ($("btnSlicesFullSize")) $("btnSlicesFullSize").href = resolvedSlicesUrl;
   $("btnShowSlices").classList.remove("hidden");
 
   state.lastBuiltSnapshot = takeSnapshot();
@@ -2023,7 +2025,36 @@ function setViewTab(view) {
   updateLiveEditorVisibility();
 }
 
-document.querySelectorAll("[data-cam]").forEach((b) => b.addEventListener("click", () => viewer.setCameraPreset(b.dataset.cam)));
+function closeCamViewsDropdown() {
+  const dd = $("camViewsDropdown");
+  const btn = $("btnCamViews");
+  if (dd) dd.classList.remove("open");
+  if (btn) {
+    btn.setAttribute("aria-expanded", "false");
+    btn.textContent = "Views ▾";
+  }
+}
+if ($("btnCamViews")) {
+  $("btnCamViews").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const dd = $("camViewsDropdown");
+    if (!dd) return;
+    const willOpen = !dd.classList.contains("open");
+    dd.classList.toggle("open", willOpen);
+    $("btnCamViews").setAttribute("aria-expanded", String(willOpen));
+    $("btnCamViews").textContent = willOpen ? "Views ▴" : "Views ▾";
+  });
+  document.addEventListener("click", (e) => {
+    const dd = $("camViewsDropdown");
+    if (dd && dd.classList.contains("open") && !dd.contains(e.target)) {
+      closeCamViewsDropdown();
+    }
+  });
+}
+document.querySelectorAll("[data-cam]").forEach((b) => b.addEventListener("click", () => {
+  viewer.setCameraPreset(b.dataset.cam);
+  closeCamViewsDropdown();
+}));
 $("chkXrayConflicts").addEventListener("change", (e) => { viewer.xrayConflicts = e.target.checked; viewer.requestRender(); });
 
 $("auditHeader").addEventListener("click", (e) => {
@@ -2304,6 +2335,7 @@ if ($("btnResetPose")) {
   };
 
   document.addEventListener("pointerover", (e) => {
+    if (e.pointerType && e.pointerType !== "mouse") return;
     const el = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
     if (!el || el === activeTarget) return;
     hideTip();

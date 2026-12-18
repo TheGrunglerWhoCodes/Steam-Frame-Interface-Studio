@@ -327,6 +327,18 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   background: rgba(27, 40, 56, 0.90); backdrop-filter: blur(8px);
   border: 1px solid var(--border); border-radius: 0px; padding: 4px 6px;
 }
+.cam-views-dropdown {
+  display: flex;
+  align-items: center;
+}
+.cam-views-toggle {
+  display: none;
+}
+.cam-views-menu {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
 .toolbar-group .btn, .toolbar-group .tab-btn { white-space: nowrap; }
 .tab-btn {
   border: none; background: transparent; color: var(--muted);
@@ -517,6 +529,22 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
   overflow-y: auto; -webkit-overflow-scrolling: touch; margin: auto;
 }
 .modal-card img { max-width: 100%; max-height: 76vh; border-radius: 0px; }
+.slices-mobile-hint {
+  display: none;
+  font-size: 11px;
+  color: var(--accent-hi);
+  text-align: center;
+}
+.slices-scroll-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.slices-fullsize-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
 
 .hidden { display: none !important; }
 .sr-only-input {
@@ -1396,27 +1424,76 @@ input[type="checkbox"]:checked::after {
     border-bottom: none;
   }
 
-  /* Compact single-row scrollable top toolbar inside 3D viewport */
+  /* Compact single-row top toolbar inside 3D viewport (Views collapses to a dropdown so everything fits!) */
   .top-bar {
     top: 8px;
     left: 8px;
     right: 8px;
     flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    gap: 6px;
-    pointer-events: auto;
+    overflow: visible;
+    gap: 5px;
+    pointer-events: none;
   }
-  .top-bar::-webkit-scrollbar { display: none; }
   .toolbar-group {
     flex-shrink: 0;
     padding: 3px 5px;
     gap: 4px;
   }
   .toolbar-group .btn-sm {
-    padding: 5px 8px;
+    padding: 5px 7px;
     font-size: 11px;
+    white-space: nowrap;
+  }
+  .cam-views-dropdown {
+    position: relative;
+  }
+  .cam-views-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .cam-views-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 60;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 112px;
+    gap: 4px;
+    padding: 6px;
+    background: rgba(15, 25, 38, 0.97);
+    border: 1px solid rgba(0, 197, 160, 0.45);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  }
+  .cam-views-dropdown.open .cam-views-menu {
+    display: flex;
+  }
+  .cam-views-menu .btn-sm {
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+  .slices-modal-card {
+    width: calc(100vw - 16px);
+    max-width: none;
+    padding: 12px 10px;
+  }
+  .slices-mobile-hint {
+    display: block;
+  }
+  .slices-scroll-wrap {
+    border: 1px solid var(--border);
+    background: #0f172a;
+  }
+  .slices-scroll-wrap img {
+    width: 960px;
+    max-width: none;
+    height: auto;
+    max-height: 62dvh;
+    display: block;
   }
 
   /* Collapsible compact Layers panel on mobile */
