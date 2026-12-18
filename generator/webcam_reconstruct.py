@@ -129,20 +129,27 @@ def lookup_webcam_prior(device_label: str | None, img_w: int, img_h: int) -> dic
         for pat, name, fov_16x9, k1_val, w_val in WEBCAM_FOV_PRIORS:
             if re.search(pat, label, flags=re.IGNORECASE):
                 matched = name
-                # Adjust 16:9 nominal HFOV if stream is cropped to 4:3 or portrait
-                scale_crop = min(aspect / (16.0 / 9.0), 1.0)
                 hfov_rad_16x9 = math.radians(fov_16x9)
-                hfov_deg = math.degrees(2.0 * math.atan(math.tan(0.5 * hfov_rad_16x9) * scale_crop))
+                if aspect < 1.0:
+                    # Portrait mobile camera: the sensor is rotated 90 deg so the longer (vertical)
+                    # axis carries the nominal wide-angle FOV; horizontal FOV scales by aspect = w / h.
+                    hfov_deg = math.degrees(2.0 * math.atan(math.tan(0.5 * hfov_rad_16x9) * aspect))
+                else:
+                    # Landscape webcam: adjust 16:9 nominal HFOV if stream is cropped to 4:3
+                    scale_crop = min(aspect / (16.0 / 9.0), 1.0)
+                    hfov_deg = math.degrees(2.0 * math.atan(math.tan(0.5 * hfov_rad_16x9) * scale_crop))
                 k1 = k1_val
                 weight = w_val
                 break
         else:
             if aspect < 1.0:
-                # Portrait mobile camera: horizontal FOV is the shorter axis (~52-58 deg)
-                hfov_deg = 54.0
+                # Portrait mobile camera: horizontal FOV is the shorter axis (~44-54 deg)
+                vfov_rad = math.radians(68.0)
+                hfov_deg = math.degrees(2.0 * math.atan(math.tan(0.5 * vfov_rad) * aspect))
                 matched = "Portrait Camera (Auto-Calibrated)"
     elif aspect < 1.0:
-        hfov_deg = 54.0
+        vfov_rad = math.radians(68.0)
+        hfov_deg = math.degrees(2.0 * math.atan(math.tan(0.5 * vfov_rad) * aspect))
 
     f_px = 0.5 * float(img_w) / math.tan(0.5 * math.radians(hfov_deg))
     return dict(
@@ -924,15 +931,16 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
                 for j in range(4)
             ))
             area_mm_per_px = math.sqrt((CARD_WIDTH_MM * CARD_HEIGHT_MM) / max(area_px, 1.0))
-            area_ipd = (ipd_px / foreshort0) * area_mm_per_px * (1.0 + brow_to_cornea_dz / max(z_card, 250.0))
-            # If PnP reports moderate tilt (< 18 deg), trust PnP (handles real pitch foreshortening cleanly);
-            # if PnP hallucinates extreme tilt (> 18 deg) from corner noise, blend toward area_ipd for stability!
+            z_from_area = max(f_init * area_mm_per_px, 180.0)
+            area_ipd = (ipd_px / foreshort0) * area_mm_per_px * (1.0 + brow_to_cornea_dz / z_from_area)
+            # Planar 4-corner PnP suffers from +/-15 deg tilt flips under 1-2 px handheld corner jitter,
+            # whereas Shoelace area_ipd is roll-invariant and stable to < 0.7% for near-frontal forehead cards.
+            # Trust area_ipd primarily and only blend PnP when PnP tilt is modest and consistent with area_ipd.
             tilt_c = float(card_pose_init["tilt_deg"])
-            if tilt_c <= 18.0:
-                card_est_ipd_mm = round(float(pnp_ipd), 2)
+            if tilt_c <= 14.0 and abs(pnp_ipd - area_ipd) <= 2.5:
+                card_est_ipd_mm = round(float(0.65 * area_ipd + 0.35 * pnp_ipd), 2)
             else:
-                blend = min((tilt_c - 18.0) / 18.0, 0.55)
-                card_est_ipd_mm = round(float((1.0 - blend) * pnp_ipd + blend * area_ipd), 2)
+                card_est_ipd_mm = round(float(area_ipd), 2)
     elif known_ipd_mm is not None:
         neu_ipd = float(np.linalg.norm(pL_neu - pR_neu))
         s_init = float(np.clip(known_ipd_mm / neu_ipd, 0.75, 1.30))
@@ -990,7 +998,8 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
     # Tight anatomical bounds (+/-2.5 sigma per PCA mode) prevent caricature brow/chin blowups under noisy frames!
     lb[:K], ub[:K] = -2.5, 2.5
     lb[K], ub[K] = math.log(0.78), math.log(1.26)
-    lb[K + 1], ub[K + 1] = math.log(0.45 * img_w), math.log(2.25 * img_w)
+    long_dim = float(max(img_w, img_h))
+    lb[K + 1], ub[K + 1] = math.log(0.45 * long_dim), math.log(2.25 * long_dim)
     # Guarantee x0 is strictly feasible inside [lb, ub] regardless of card/prior extremes
     x0[:K + 2] = np.clip(x0[:K + 2], lb[:K + 2] + 1e-5, ub[:K + 2] - 1e-5)
 

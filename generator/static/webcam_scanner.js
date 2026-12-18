@@ -208,8 +208,9 @@ function evaluateCardQuadMetrics(rawCorners, lmPx) {
       pR = [0.5 * (lmPx[33][0] + lmPx[133][0]), 0.5 * (lmPx[33][1] + lmPx[133][1])];
     }
     const ipdPx = Math.hypot(pL[0] - pR[0], pL[1] - pR[1]);
-    // Account for ~9 mm anatomical Z depth from forehead card back to eye cornea (~+2.0% at ~45 cm)
-    estIpdMm = ipdPx * mmPerPxBrow * 1.020;
+    // Adapt forehead-to-cornea Z perspective (~10.5 mm) to actual camera distance (close phone vs desktop)
+    const estDistMm = Math.max(180.0, Math.min(900.0, 680.0 * mmPerPxBrow));
+    estIpdMm = ipdPx * mmPerPxBrow * (1.0 + 10.5 / estDistMm);
   }
   const ipdOk = estIpdMm !== null && estIpdMm >= 52.0 && estIpdMm <= 76.0;
   return { ratio, ratioOk, estIpdMm, ipdOk, wMean, hMean };
@@ -782,11 +783,11 @@ function detectForeheadCardQuad(offCanvas, lmPx, imgW, imgH) {
     }
 
     if (bestQuad && bestSc > 0.16) {
-      return { quad: bestQuad, autoDetected: true };
+      return { quad: bestQuad, autoDetected: true, score: bestSc };
     }
   } catch (_) {}
 
-  return { quad: fallback, autoDetected: false };
+  return { quad: fallback, autoDetected: false, score: 0.0 };
 }
 
 /** Extract front-facing profile silhouette contour (28 points) from SelfieSegmenter mask on a yawed frame. */
@@ -954,6 +955,16 @@ export class WebcamFaceScanner {
     });
 
     this._el("btnWcCaptureCard")?.addEventListener("click", () => this._captureCardFrame());
+    document.addEventListener("keydown", (ev) => {
+      if (ev.code !== "Space") return;
+      if (!this.modal?.classList.contains("show") || this.phase !== "card_live" || this._capturingCard) return;
+      const tag = (ev.target && ev.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (this.latestLmPx) {
+        ev.preventDefault();
+        this._captureCardFrame();
+      }
+    });
     this._el("btnWcSkipCard")?.addEventListener("click", () => this._skipCardAndStartPoses());
     this._el("btnWcCardRetake")?.addEventListener("click", () => {
       this.cardFrozenImage = null;
@@ -1128,17 +1139,39 @@ export class WebcamFaceScanner {
     if (window.self !== window.top) {
       throw new Error("Webcam scanning is disabled inside embedded frames.");
     }
+    const hadStream = !!this.stream;
     this._stopCamera();
-    // Cap resolution on mobile so high-MP phone cameras don't bloat canvas/WASM RAM!
-    const videoConstraints = IS_IOS_OR_MOBILE
-      ? { width: { ideal: 960, max: 1280 }, height: { ideal: 720, max: 1280 }, frameRate: { ideal: 24, max: 30 } }
-      : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
-    if (deviceId) {
-      videoConstraints.deviceId = { exact: deviceId };
-    } else {
-      videoConstraints.facingMode = "user";
+    if (IS_IOS_OR_MOBILE && hadStream) {
+      // Give iOS AVFoundation a brief moment to release the hardware camera lock before reopening
+      await new Promise((r) => setTimeout(r, 220));
     }
-    this.stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+    // Cap resolution on mobile so high-MP phone cameras don't bloat canvas/WASM RAM!
+    const makeConstraints = (useDeviceId) => {
+      const vc = IS_IOS_OR_MOBILE
+        ? { width: { ideal: 960, max: 1280 }, height: { ideal: 720, max: 1280 }, frameRate: { ideal: 24, max: 30 } }
+        : { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+      if (useDeviceId) {
+        vc.deviceId = { exact: useDeviceId };
+      } else {
+        vc.facingMode = "user";
+      }
+      return { video: vc, audio: false };
+    };
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia(makeConstraints(deviceId));
+    } catch (firstErr) {
+      if (deviceId) {
+        // Stale deviceId after stop/restart on iOS Safari -> retry cleanly with front-facing camera
+        this.selectedDeviceId = "";
+        await new Promise((r) => setTimeout(r, 200));
+        this.stream = await navigator.mediaDevices.getUserMedia(makeConstraints(""));
+      } else if (IS_IOS_OR_MOBILE) {
+        await new Promise((r) => setTimeout(r, 350));
+        this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+      } else {
+        throw firstErr;
+      }
+    }
     const track = this.stream.getVideoTracks()[0];
     this.deviceLabel = track?.label || "";
     this.video.srcObject = this.stream;
@@ -1305,7 +1338,7 @@ export class WebcamFaceScanner {
       await this._populateCameras();
       if (!this.landmarker) {
         this._setStatus("Reloading local AI vision...");
-        const mp = await loadMediaPipeVision((m) => this._setStatus(m));
+        const mp = await loadMediaPipe(this.api, (m) => this._setStatus(m));
         this.landmarker = mp.landmarker;
         this.segmenter = mp.segmenter;
       }
@@ -1406,7 +1439,8 @@ export class WebcamFaceScanner {
     const a = this.lmHistory[this.lmHistory.length - 1];
     const b = this.lmHistory[this.lmHistory.length - 2];
     let sum = 0;
-    const sampleIds = [4, 33, 133, 263, 362, 10, 152];
+    // Exclude forehead landmark 10 (occluded when holding a calibration card!)
+    const sampleIds = [4, 33, 133, 263, 362, 152];
     for (const id of sampleIds) {
       sum += Math.hypot(a[id][0] - b[id][0], a[id][1] - b[id][1]);
     }
@@ -1433,7 +1467,8 @@ export class WebcamFaceScanner {
     const nose = lmPx[4];
     const rx = Math.abs(nose[0] / this.imgW - 0.5);
     const ry = Math.abs(nose[1] / this.imgH - 0.5);
-    return rx <= 0.30 && ry <= 0.30;
+    const lim = IS_IOS_OR_MOBILE ? 0.36 : 0.30;
+    return rx <= lim && ry <= lim;
   }
 
   _isNeutralExpression(blend) {
@@ -1499,17 +1534,25 @@ export class WebcamFaceScanner {
           ctx.fill();
         }
 
-        const levelOk = pose && Math.abs(pose.yawDeg) < 9 && Math.abs(pose.pitchDeg) < 10;
+        const levelOk = pose && Math.abs(pose.yawDeg) < 11 && Math.abs(pose.pitchDeg) < 14;
+        const centeredOk = this._isCenteredInLens(lmPx);
         const btn = this._el("btnWcCaptureCard");
-        if (btn) btn.disabled = !lmPx;
-        if (!this._isCenteredInLens(lmPx)) {
-          this._setStatus("Center your face inside the dashed oval (~arm's length from camera).");
-        } else if (!levelOk) {
-          this._setStatus("Look straight ahead with the card pressed flat against your forehead.");
-        } else {
-          this._setStatus("Great alignment! Hold the card flat against your forehead and click Capture Card.");
+
+        if (!this._capturingCard) {
+          if (btn) btn.disabled = !lmPx;
+          if (!centeredOk) {
+            this._setStatus("Center your face inside the dashed oval (~arm's length from camera).");
+          } else if (!levelOk) {
+            this._setStatus("Look straight ahead with the card pressed flat against your forehead.");
+          } else {
+            this._setStatus(
+              IS_IOS_OR_MOBILE
+                ? "Great alignment! Hold card flat and tap Capture Card (auto-picks sharpest frame)."
+                : "Great alignment! Hold card flat and click Capture Card or press Space.",
+            );
+          }
         }
-      } else {
+      } else if (!this._capturingCard) {
         const btn = this._el("btnWcCaptureCard");
         if (btn) btn.disabled = true;
         this._setStatus("Position your face inside the oval (glasses off, hair pulled back).");
@@ -1621,9 +1664,36 @@ export class WebcamFaceScanner {
     if (capBtn) capBtn.disabled = true;
 
     try {
+      // Calmest-frame picker (both desktop & mobile): samples up to ~380 ms and locks onto
+      // the single sharpest, lowest-motion frame (stops early as soon as motion is calm!)
+      this._setStatus("Capturing sharpest frame...");
+      const calmThresh = IS_IOS_OR_MOBILE ? 2.4 : 1.5;
+      const tBestStart = performance.now();
+      let bestVel = this._motionVelocityPx();
+      let bestLm = this._averagedLandmarks().map((p) => [p[0], p[1]]);
+      let bestImg = this.offCtx.getImageData(0, 0, this.imgW, this.imgH);
+      if (bestVel > calmThresh) {
+        let prevSeqBest = this._frameSeq;
+        while (performance.now() - tBestStart < 380) {
+          await new Promise((r) => requestAnimationFrame(r));
+          if (!this.modal?.classList.contains("show") || this.phase !== "card_live") return;
+          if (this._frameSeq === prevSeqBest || !this.latestLmPx) continue;
+          prevSeqBest = this._frameSeq;
+          const vel = this._motionVelocityPx();
+          if (vel < bestVel) {
+            bestVel = vel;
+            bestLm = this._averagedLandmarks().map((p) => [p[0], p[1]]);
+            bestImg = this.offCtx.getImageData(0, 0, this.imgW, this.imgH);
+            if (vel <= calmThresh) break;
+          }
+        }
+      }
+      this.offCtx.putImageData(bestImg, 0, 0);
+      this.latestLmPx = bestLm;
+
       // Base full frame (single allocation, overwritten in-place in forehead ROI with denoised pixels)
-      const baseLm = this._averagedLandmarks().map((p) => [p[0], p[1]]);
-      const baseImg = this.offCtx.getImageData(0, 0, this.imgW, this.imgH);
+      const baseLm = bestLm;
+      const baseImg = bestImg;
 
       // Compute tight forehead ROI above eyebrows (<= 480x340 -> < 0.95 MB transient Uint16Array!)
       const lEye = baseLm[263];
@@ -1666,13 +1736,13 @@ export class WebcamFaceScanner {
           prevSeq = this._frameSeq;
           const curLm = this.latestLmPx;
           if (!curLm) break;
-          // Strict 1.2 px motion gate so movement NEVER blurs card edges!
+          // Motion gate so movement never blurs card edges (slightly more tolerant for handheld phones)
           const shift = Math.max(
             Math.hypot(curLm[33][0] - baseLm[33][0], curLm[33][1] - baseLm[33][1]),
             Math.hypot(curLm[263][0] - baseLm[263][0], curLm[263][1] - baseLm[263][1]),
             Math.hypot(curLm[4][0] - baseLm[4][0], curLm[4][1] - baseLm[4][1]),
           );
-          if (shift > 1.25) break;
+          if (shift > (IS_IOS_OR_MOBILE ? 2.4 : 1.25)) break;
           addRoi(this.offCtx.getImageData(rx0, ry0, rw, rh).data);
           for (let i = 0; i < lmAcc.length; i++) {
             lmAcc[i][0] += curLm[i][0];
@@ -1700,6 +1770,7 @@ export class WebcamFaceScanner {
         }
       }
 
+      this._cardCountdownText = null;
       this.cardLmPx = baseLm;
       this.cardFrozenImage = baseImg;
       this.offCtx.putImageData(this.cardFrozenImage, 0, 0);
@@ -2062,14 +2133,16 @@ export class WebcamFaceScanner {
 
   _checkPoseAutoCapture(lmPx, pose, blend) {
     if (!this._isCenteredInLens(lmPx) || !this._isNeutralExpression(blend)) return false;
-    if (this._motionVelocityPx() > 4.2) return false;
+    const maxVel = IS_IOS_OR_MOBILE ? 7.2 : 4.2;
+    const reqHold = IS_IOS_OR_MOBILE ? 2 : 3;
+    if (this._motionVelocityPx() > maxVel) return false;
 
     for (const target of POSE_TARGETS) {
       if (this.capturedViews.has(target.id)) continue;
       if (target.check(pose.yawDeg, pose.pitchDeg)) {
         const c = (this.poseHoldCounters.get(target.id) || 0) + 1;
         this.poseHoldCounters.set(target.id, c);
-        if (c >= 3) {
+        if (c >= reqHold) {
           this.poseHoldCounters.set(target.id, 0);
           // Snap crisp keyframe!
           const avgLm = this._averagedLandmarks();
@@ -2097,7 +2170,8 @@ export class WebcamFaceScanner {
         }
         break;
       } else {
-        this.poseHoldCounters.set(target.id, 0);
+        const prevC = this.poseHoldCounters.get(target.id) || 0;
+        this.poseHoldCounters.set(target.id, IS_IOS_OR_MOBILE ? Math.max(0, prevC - 1) : 0);
       }
     }
     return false;
