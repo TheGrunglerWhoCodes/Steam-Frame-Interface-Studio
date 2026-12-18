@@ -9,6 +9,7 @@ into Valve Steam Frame headset coordinates.
 """
 from __future__ import annotations
 
+import gc
 import json
 import math
 from pathlib import Path
@@ -143,38 +144,52 @@ def _spherical_fuse(aligned_meshes: list[SimpleMesh],
 
     maps, wts, cols = [], [], []
     coverages = []
-    for m in aligned_meshes:
+    for idx_m in range(len(aligned_meshes)):
+        m = aligned_meshes[idx_m]
         sc = RaycastingScene.from_mesh(m)
-        ans = sc.cast_rays(rays)
+        try:
+            ans = sc.cast_rays(rays)
+        finally:
+            sc.close()
         t = ans["t_hit"].reshape(D.shape[:2])
         tri = ans["primitive_ids"].reshape(D.shape[:2])
         nrm = ans["primitive_normals"].reshape(D.shape)
+        del ans
 
         valid = np.isfinite(t) & (t > 20.0) & (t < 240.0)
         cosang = np.abs(np.einsum("ijk,ijk->ij", nrm, D))
+        del nrm
         valid &= cosang > 0.10
         valid = ndimage.binary_opening(valid, iterations=1)
         lab, n_lab = ndimage.label(valid)
         if n_lab > 1:
             sizes = ndimage.sum(valid, lab, range(1, n_lab + 1))
             valid = lab == (1 + int(np.argmax(sizes)))
+        del lab
         dist = ndimage.distance_transform_edt(valid)
-        w = np.clip(dist / 6.0, 0.0, 1.0) * np.clip((cosang - 0.08) / 0.30, 0.08, 1.0)
+        w = (np.clip(dist / 6.0, 0.0, 1.0) * np.clip((cosang - 0.08) / 0.30, 0.08, 1.0)).astype(np.float32)
+        del dist, cosang
         w[~valid] = 0.0
-        maps.append(np.where(valid, t, 0.0))
+        maps.append(np.where(valid, t, 0.0).astype(np.float32))
         wts.append(w)
 
         vc = m.vertex_colors
         F = m.faces
-        c = np.full(D.shape, 0.75, dtype=np.float64)
+        c = np.full(D.shape, 0.75, dtype=np.float32)
         ok = valid & (tri >= 0) & (tri < len(F))
         if vc is not None and len(vc) > 0:
-            c[ok] = vc[F[tri[ok], 0]]
+            c[ok] = vc[F[tri[ok], 0]].astype(np.float32, copy=False)
         cols.append(c)
         coverages.append(round(float(valid.mean() * 100.0), 1))
+        # Release each scan mesh & BVH immediately to keep peak WASM RAM low on iOS/mobile!
+        aligned_meshes[idx_m] = None
+        del m, sc, t, tri, ok
+        gc.collect()
+    del rays
 
     M = np.stack(maps, axis=0)
     Wt = np.stack(wts, axis=0)
+    del maps, wts
 
     overlap_stats = dict(method="spherical", scan_count=len(aligned_meshes), coverages_pct=coverages)
     if len(aligned_meshes) >= 2:
@@ -205,10 +220,12 @@ def _spherical_fuse(aligned_meshes: list[SimpleMesh],
                 pen = np.where(valid_mask & multi[None], np.exp(-0.5 * (np.maximum(dev - 0.8, 0.0) / 1.2) ** 2), 1.0)
                 Wt *= pen
 
-    wsum = Wt.sum(axis=0)
+    wsum = Wt.sum(axis=0).astype(np.float64)
     valid = wsum > 1e-6
-    R = np.where(valid, (M * Wt).sum(axis=0) / np.maximum(wsum, 1e-9), 0.0)
-    C = np.where(valid[..., None], (np.stack(cols, axis=0) * Wt[..., None]).sum(axis=0) / np.maximum(wsum, 1e-9)[..., None], 0.75)
+    R = np.where(valid, (M * Wt).sum(axis=0, dtype=np.float64) / np.maximum(wsum, 1e-9), 0.0)
+    C = np.where(valid[..., None], (np.stack(cols, axis=0) * Wt[..., None]).sum(axis=0, dtype=np.float64) / np.maximum(wsum, 1e-9)[..., None], 0.75)
+    del M, Wt, cols
+    gc.collect()
 
     # Automatic interior hole-filling (heals nose sidewalls, mouth/lip gaps & scan dropouts!)
     filled = ndimage.binary_fill_holes(valid)
@@ -687,6 +704,7 @@ def stage_single_scan(raw_path: str | Path, staged_ply_path: str | Path,
     """Load 1 raw scan, normalize units/orientation, crop head, decimate if dense, and write compact binary PLY."""
     m, info = load_face_scan(raw_path, unit_mode=unit_mode, orientation=orientation)
     mc, tip = crop_head(m)
+    del m
     if len(mc.faces) > max_faces:
         mc = decimate_preview_mesh(mc, target_tris=max_faces)
     info["cropped_verts"] = int(len(mc.vertices))
@@ -694,6 +712,8 @@ def stage_single_scan(raw_path: str | Path, staged_ply_path: str | Path,
     info["nose_tip_approx"] = np.round(tip, 1).tolist()
     Path(staged_ply_path).parent.mkdir(parents=True, exist_ok=True)
     write_ply(staged_ply_path, mc)
+    del mc
+    gc.collect()
     return info
 
 
@@ -701,7 +721,8 @@ def fuse_face_scans(scan_paths: list[str | Path], out_dir: Path,
                     unit_mode: str = "auto", orientation: str = "y_up_z_fwd",
                     fusion_method: str = "poisson",
                     progress_cb: Callable[[str, int], None] | None = None,
-                    pre_staged_infos: list[dict] | None = None) -> dict:
+                    pre_staged_infos: list[dict] | None = None,
+                    low_mem: bool = False) -> dict:
     """Clean, ICP-align, average (1..N scans), decimate preview, and guess landmarks."""
     out_dir.mkdir(parents=True, exist_ok=True)
     if progress_cb:
@@ -710,12 +731,16 @@ def fuse_face_scans(scan_paths: list[str | Path], out_dir: Path,
     meshes, tips, scan_infos = [], [], []
     for idx_sp, sp in enumerate(scan_paths):
         if pre_staged_infos is not None and idx_sp < len(pre_staged_infos):
-            m, _ = load_face_scan(sp, unit_mode="mm", orientation="y_up_z_fwd")
-            mc, tip = crop_head(m)
             info = dict(pre_staged_infos[idx_sp])
+            mc = read_mesh(sp)
+            if info.get("nose_tip_approx") is not None:
+                tip = np.asarray(info["nose_tip_approx"], dtype=np.float64)
+            else:
+                mc, tip = crop_head(mc)
         else:
             m, info = load_face_scan(sp, unit_mode=unit_mode, orientation=orientation)
             mc, tip = crop_head(m)
+            del m
             info["cropped_verts"] = int(len(mc.vertices))
             info["nose_tip_approx"] = np.round(tip, 1).tolist()
         meshes.append(mc)
@@ -758,25 +783,30 @@ def fuse_face_scans(scan_paths: list[str | Path], out_dir: Path,
         T0 = np.eye(4)
         T0[:3, 3] = ref_tip - tip
         T, fitness, rmse = icp_point_to_plane(src_pts, src_nrms, tgt_pts, tgt_nrms, T0)
-        m_al = m.copy().transform(T)
-        aligned.append(m_al)
+        m.transform(T)  # Transform in-place to avoid duplicating full meshes in WASM RAM
+        aligned.append(m)
         icp_reports.append(dict(
             scan=scan_infos[i]["filename"], role="aligned",
             fitness=round(float(fitness), 4),
             rmse_mm=round(float(rmse), 3),
         ))
+    meshes.clear()
+    del tgt_pts_all, tgt_nrm_all, tgt_pts, tgt_nrms
+    gc.collect()
 
     use_poisson = (fusion_method != "spherical") and HAS_OPEN3D
     if not use_poisson:
         if progress_cb:
             progress_cb("Averaging scans via spherical depth-map fusion...", 65)
-        # 0.58 deg (~1.0 mm sub-mm spacing at 100 mm radius) keeps ~3x fewer tris & 3x lower WASM RAM
-        # while staying ~2.8x finer than the cushion's 2.8 mm skin smoothing kernel!
-        fused, overlap_stats = _spherical_fuse(aligned, ref_tip, step_deg=0.58 if not HAS_OPEN3D else 0.45)
+        # 0.58 deg desktop WASM (~1.0 mm), 0.72 deg mobile low-mem (~1.25 mm, ~36% lower RAM)
+        s_deg = 0.72 if low_mem else (0.58 if not HAS_OPEN3D else 0.45)
+        fused, overlap_stats = _spherical_fuse(aligned, ref_tip, step_deg=s_deg)
     else:
         if progress_cb:
             progress_cb("Reconstructing smooth 3D surface via Screened Poisson...", 65)
         fused, overlap_stats = _poisson_fuse_open3d(aligned, ref_tip, depth=8)
+    aligned.clear()
+    gc.collect()
     landmarks = guess_landmarks(fused, ref_tip)
     sweet_spot = estimate_optimal_headset_pitch(
         fused,
@@ -789,10 +819,12 @@ def fuse_face_scans(scan_paths: list[str | Path], out_dir: Path,
     fused_path = out_dir / "fused_face_native.ply"
     write_ply(fused_path, fused)
 
-    prev = decimate_preview_mesh(fused, target_tris=45000)
+    prev = decimate_preview_mesh(fused, target_tris=26000 if low_mem else 45000)
     prev = taubin_smooth(prev, n_iter=4, lam=0.45, mu=-0.48)
     prev_path = out_dir / "fused_face_preview.ply"
     write_ply(prev_path, prev)
+    del prev
+    gc.collect()
 
     report = dict(
         scans=scan_infos,

@@ -203,7 +203,9 @@ export class StudioApiClient {
       onProgress("Waiting for browser CAD engine to finish loading...", 4);
     }
     await this.ensureReady();
-    // Stream & compress scans 1-by-1 so peak WASM RAM stays at 1 scan even for 500 MB multi-scan uploads!
+    const isMobileOS = /iPad|iPhone|iPod|Android/i.test(navigator.userAgent || "")
+      || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+    // Stream & compress scans 1-by-1 so peak WASM RAM stays at 1 scan even for multi-scan uploads!
     const { scan_job_id } = await this._rpc("begin_scan_batch", {});
     const stagedInfos = [];
     const total = files.length;
@@ -223,6 +225,7 @@ export class StudioApiClient {
           bytes: ab,
           unit_mode,
           orientation,
+          low_mem: isMobileOS,
         },
         { transfer: [ab] },
       );
@@ -230,7 +233,7 @@ export class StudioApiClient {
     }
     return this._rpc(
       "fuse_scan_batch",
-      { scan_job_id, staged_infos: stagedInfos, fusion_method },
+      { scan_job_id, staged_infos: stagedInfos, fusion_method, low_mem: isMobileOS },
       {
         onProgress: onProgress
           ? (stage, pct) => onProgress(stage, Math.round(40 + (pct / 100) * 60))

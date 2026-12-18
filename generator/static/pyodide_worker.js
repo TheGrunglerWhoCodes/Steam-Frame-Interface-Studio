@@ -282,6 +282,7 @@ async function initRuntime(siteBaseUrl) {
     const dst = `/app/${filesToMount[i].dst}`;
     ensureDir(fs, dst.slice(0, dst.lastIndexOf("/")));
     fs.writeFile(dst, downloaded[i]);
+    downloaded[i] = null;
   }
 
   emitStatus("Initializing CAD engine & pre-warming caches...", 92);
@@ -306,6 +307,10 @@ if os.path.exists("/app/trimesh_pkg.zip") and not os.path.exists("/app/vendor/tr
     os.makedirs("/app/vendor", exist_ok=True)
     with zipfile.ZipFile("/app/trimesh_pkg.zip", "r") as _zf:
         _zf.extractall("/app/vendor")
+    try:
+        os.unlink("/app/trimesh_pkg.zip")
+    except Exception:
+        pass
 
 sys.path.insert(0, "/app/vendor")
 sys.path.insert(0, "/app")
@@ -360,12 +365,12 @@ def _prune_old_scans(keep_id=None):
     except Exception:
         pass
 
-def _stage_one_scan(scan_id, idx, filename, unit_mode, orientation):
+def _stage_one_scan(scan_id, idx, filename, unit_mode, orientation, max_faces=120000):
     sdir = SCANS_DIR / scan_id
     raw_path = sdir / "raw" / filename
     staged_path = sdir / "staged" / f"scan_{int(idx):02d}.ply"
     try:
-        info = stage_single_scan(raw_path, staged_path, unit_mode=unit_mode, orientation=orientation, max_faces=120000)
+        info = stage_single_scan(raw_path, staged_path, unit_mode=unit_mode, orientation=orientation, max_faces=int(max_faces))
         info["staged_file"] = staged_path.name
     finally:
         # Immediately release raw upload from WASM RAM before the next scan arrives!
@@ -377,7 +382,7 @@ def _stage_one_scan(scan_id, idx, filename, unit_mode, orientation):
         gc.collect()
     return json.dumps(info)
 
-def _fuse_staged_scans(scan_id, staged_infos_json, fusion_method, progress_fn):
+def _fuse_staged_scans(scan_id, staged_infos_json, fusion_method, progress_fn, low_mem=False):
     sdir = SCANS_DIR / scan_id
     infos = json.loads(staged_infos_json)
     paths = [sdir / "staged" / inf["staged_file"] for inf in infos]
@@ -387,6 +392,7 @@ def _fuse_staged_scans(scan_id, staged_infos_json, fusion_method, progress_fn):
         rep = fuse_face_scans(
             paths, sdir, unit_mode="mm", orientation="y_up_z_fwd",
             fusion_method=fusion_method, progress_cb=cb, pre_staged_infos=infos,
+            low_mem=bool(low_mem),
         )
     finally:
         shutil.rmtree(sdir / "staged", ignore_errors=True)
@@ -599,12 +605,16 @@ self.onmessage = async (ev) => {
       const safeName = String(payload.name || `scan_${payload.index}.ply`).split(/[\\/]/).pop();
       const rawPath = `/app/jobs/scans/${scanId}/raw/${safeName}`;
       pyodide.FS.writeFile(rawPath, new Uint8Array(payload.bytes));
+      // Immediately release transferred JS ArrayBuffer before Python parses the scan (critical on iOS Safari!)
+      payload.bytes = null;
+      const maxFaces = payload.low_mem ? 55000 : 120000;
       const infoJson = pyodide.globals.get("_stage_one_scan")(
         scanId,
         payload.index || 0,
         safeName,
         payload.unit_mode || "auto",
         payload.orientation || "y_up_z_fwd",
+        maxFaces,
       );
       self.postMessage({ id, ok: true, result: JSON.parse(infoJson) });
       return;
@@ -619,6 +629,7 @@ self.onmessage = async (ev) => {
         JSON.stringify(payload.staged_infos || []),
         payload.fusion_method || "spherical",
         progressFn,
+        !!payload.low_mem,
       );
       self.postMessage({ id, ok: true, result: { scan_job_id: payload.scan_job_id, report: JSON.parse(repJson) } });
       return;

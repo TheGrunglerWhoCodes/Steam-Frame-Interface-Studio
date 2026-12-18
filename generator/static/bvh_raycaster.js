@@ -76,6 +76,17 @@ class TriangleBVH {
     if (nTris > 0 && nVerts > 0) {
       this._buildNode(0, nTris);
     }
+    // Release build-only per-triangle AABB & centroid scratch arrays (~36 bytes/tri) immediately!
+    this.triMinX = this.triMinY = this.triMinZ = null;
+    this.triMaxX = this.triMaxY = this.triMaxZ = null;
+    this.centX = this.centY = this.centZ = null;
+    // Compact node arrays to exact nodeCount (often ~40% of worst-case 2*nTris)
+    if (this.nodeCount > 0 && this.nodeCount < maxNodes) {
+      this.bmin = this.bmin.slice(0, this.nodeCount * 3);
+      this.bmax = this.bmax.slice(0, this.nodeCount * 3);
+      this.left = this.left.slice(0, this.nodeCount);
+      this.right = this.right.slice(0, this.nodeCount);
+    }
     this._stack = new Int32Array(128);
     this._dstack = new Float32Array(128);
   }
