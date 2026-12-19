@@ -17,7 +17,6 @@ let baseUrl = "./";
 let lazyFilesManifest = [];
 let lazyAccessoriesMounted = false;
 let webcamFilesManifest = [];
-let webcamBasisMounted = false;
 let skimageLoaded = false;
 
 function emitStatus(stage, pct) {
@@ -210,17 +209,38 @@ async function ensureLazyAccessoriesMounted(cfg, progressFn = null) {
   lazyAccessoriesMounted = true;
 }
 
-async function ensureWebcamBasisMounted(progressFn = null) {
-  if (webcamBasisMounted || !webcamFilesManifest.length) return;
-  if (progressFn) progressFn("Loading FLAME 2023 Open parametric face model (1.5 MB)...", 6);
+let mountedWebcamBasisModel = null;
+let mountedWebcamBasisDst = null;
+
+async function ensureWebcamBasisMounted(basisModel = "gnm", progressFn = null) {
+  if (!webcamFilesManifest.length) return;
+  const reqModel = String(basisModel || "gnm").toLowerCase() === "flame" ? "flame" : "gnm";
+  const target =
+    webcamFilesManifest.find((item) => item.model === reqModel)
+    || webcamFilesManifest.find((item) => item.src.includes(reqModel))
+    || webcamFilesManifest[0];
+  if (!target) return;
+  const targetModel = target.model || reqModel;
+  if (mountedWebcamBasisModel === targetModel) return;
+
   const fs = pyodide.FS;
-  const buffers = await Promise.all(webcamFilesManifest.map((item) => fetchBytes(item.src, true)));
-  for (let i = 0; i < webcamFilesManifest.length; i++) {
-    const dst = `/app/${webcamFilesManifest[i].dst}`;
-    ensureDir(fs, dst.slice(0, dst.lastIndexOf("/")));
-    fs.writeFile(dst, buffers[i]);
+  // Unlink any previously mounted alternate basis so only ONE basis ever occupies mobile Safari RAM!
+  if (mountedWebcamBasisDst && mountedWebcamBasisDst !== `/app/${target.dst}`) {
+    try { fs.unlink(mountedWebcamBasisDst); } catch (_) {}
+    mountedWebcamBasisModel = null;
+    mountedWebcamBasisDst = null;
   }
-  webcamBasisMounted = true;
+
+  const label = targetModel === "flame"
+    ? "FLAME 2023 Open parametric face model (1.5 MB)"
+    : "Google GNM v4 parametric face model (3.4 MB)";
+  if (progressFn) progressFn(`Loading ${label}...`, 6);
+  const bytes = await fetchBytes(target.src, true);
+  const dst = `/app/${target.dst}`;
+  ensureDir(fs, dst.slice(0, dst.lastIndexOf("/")));
+  fs.writeFile(dst, bytes);
+  mountedWebcamBasisModel = targetModel;
+  mountedWebcamBasisDst = dst;
 }
 
 async function ensureSkimageLoaded(cfg, progressFn = null) {
@@ -699,7 +719,7 @@ self.onmessage = async (ev) => {
       const progressFn = (stage, pct) => {
         self.postMessage({ type: "rpc_progress", id, stage, pct });
       };
-      await ensureWebcamBasisMounted(progressFn);
+      await ensureWebcamBasisMounted(payload?.basis_model || "gnm", progressFn);
       const repJson = pyodide.globals.get("_reconstruct_webcam_scan")(
         scanId,
         JSON.stringify(payload || {}),

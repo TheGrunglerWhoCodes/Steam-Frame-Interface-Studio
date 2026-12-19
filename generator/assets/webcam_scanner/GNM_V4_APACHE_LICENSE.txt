@@ -1,0 +1,24 @@
+Google GNM (Generative aNthropometric Model) v4 - License & Attribution Notice
+==============================================================================
+
+The compact parametric facial shape basis bundled in `gnm_face_basis.npz`
+is derived from Google's GNM v4 Head 3D Morphable Model (`google/GNM`,
+`google/gnm-v4`).
+
+License:
+  Apache License, Version 2.0
+  https://www.apache.org/licenses/LICENSE-2.0
+  https://github.com/google/GNM
+
+Modifications made for Steam Frame Interface Studio:
+  - Extracted the neutral exterior head skin (`skin_exterior`) and front
+    cornea/sclera eye caps (`eye_exteriors` front hemisphere), stripping
+    teeth, gums, tongue, interior mouth sock, and rear eyeball spheres for
+    clean VR cross-sectioning.
+  - Extracted the top 60 head/skin identity PCA components (`head_000..059`,
+    >99.37% exterior-skin identity variance), converted from meters to
+    millimeters, translated so mid-eye joint center sits at (0, 35, 85) mm,
+    and int16-quantized (<0.002 mm precision) for compact browser execution.
+  - Embedded MediaPipe 468 barycentric landmark correspondences anchored on
+    GNM's official `head_sparse_68.txt` landmarks plus smooth anterior skin
+    projection, and retained GLR 729 exterior-face vertex indices.

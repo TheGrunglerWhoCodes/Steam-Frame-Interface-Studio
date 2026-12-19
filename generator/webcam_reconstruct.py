@@ -5,11 +5,11 @@ Steam Frame custom facial interfaces from:
   1. A small curated webcam HFOV/distortion prior table (starting guess only),
   2. An ISO/IEC 7810 ID-1 card (85.60 x 53.98 mm) pressed flat against the forehead
      (plus optional 2-second multi-angle card tilt for exact focal length & k1),
-  3. 5-9 guided multi-pose webcam keyframes (Front, +/-25 deg, +/-50 deg, +/-75 deg
-     profile, +/-18 deg pitch) with MediaPipe 2D landmarks & outer profile silhouettes.
+  3. 5-9 guided multi-pose webcam keyframes (Front, +/-22 deg, +/-38 deg, +/-50 deg
+     profile, up/down pitch) with MediaPipe 2D landmarks & outer profile silhouettes.
 
 Runs identically in native Python (Flask backend) and browser Pyodide WASM
-using only `numpy`, `scipy`, and the CC-BY-4.0 FLAME 2023 Open PCA basis.
+using only `numpy`, `scipy`, and the Apache-2.0 Google GNM v4 PCA basis.
 """
 from __future__ import annotations
 
@@ -109,11 +109,28 @@ _LM_TIER_C = [
 _BASIS_CACHE: dict[str, dict] = {}
 
 
-def default_basis_path() -> Path:
+def resolve_basis_path(basis_model: str | None = None) -> Path:
+    """Resolve requested parametric basis (`gnm` default, `flame`, `ict`, or explicit path)."""
+    bm = (basis_model or "").strip().lower()
+    if bm in ("flame", "flame2023"):
+        flame_p = GEN_ROOT / "assets" / "webcam_scanner" / "flame_face_basis.npz"
+        if flame_p.exists():
+            return flame_p
+    if bm in ("ict", "ict_facekit"):
+        ict_p = GEN_ROOT / "assets" / "webcam_scanner" / "ict_face_basis.npz"
+        if ict_p.exists():
+            return ict_p
+    gnm_p = GEN_ROOT / "assets" / "webcam_scanner" / "gnm_face_basis.npz"
+    if gnm_p.exists():
+        return gnm_p
     flame_p = GEN_ROOT / "assets" / "webcam_scanner" / "flame_face_basis.npz"
     if flame_p.exists():
         return flame_p
     return GEN_ROOT / "assets" / "webcam_scanner" / "ict_face_basis.npz"
+
+
+def default_basis_path() -> Path:
+    return resolve_basis_path("gnm")
 
 
 def lookup_webcam_prior(device_label: str | None, img_w: int, img_h: int) -> dict:
@@ -774,11 +791,16 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    resolved_bp = Path(basis_path) if basis_path else resolve_basis_path(payload.get("basis_model"))
+    bp_low = str(resolved_bp).lower()
+    basis_label = (
+        "Google GNM v4" if "gnm" in bp_low else ("FLAME 2023 Open" if "flame" in bp_low else "ICT-FaceKit")
+    )
     if progress_cb:
-        progress_cb("Loading FLAME 2023 Open parametric basis...", 8)
+        progress_cb(f"Loading {basis_label} parametric basis...", 8)
 
     n_modes = int(payload.get("n_modes", 45))
-    basis = load_ict_basis(basis_path, n_fit_modes=n_modes)
+    basis = load_ict_basis(resolved_bp, n_fit_modes=n_modes)
     K = basis["K"]
 
     img_w = int(payload["img_w"])
@@ -1118,6 +1140,8 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
         method="trf",
         loss="soft_l1",
         f_scale=2.2,
+        x_scale="jac",
+        diff_step=3e-5,
         xtol=1e-4,
         ftol=1e-4,
         max_nfev=75,
@@ -1200,8 +1224,11 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
     else:
         quality_grade = "check_calibration"
 
+    basis_key = "gnm" if "gnm" in bp_low else ("flame" if "flame" in bp_low else "ict")
+
     # Compact ~400-byte anonymous fit record (NO images, NO landmarks!) for multi-scan averaging
     cur_fit = dict(
+        basis_key=basis_key,
         beta=[round(float(b), 5) for b in beta_opt],
         global_scale=round(s_opt, 5),
         solved_ipd_mm=round(solved_ipd_mm, 3),
@@ -1214,10 +1241,14 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
         n_views=V,
     )
 
-    # Optional multi-scan quality-weighted FLAME averaging (zero ICP drift, MAD outlier rejection!)
+    # Optional multi-scan quality-weighted PCA averaging (zero ICP drift, MAD outlier rejection!)
+    # Strictly filter to matching basis_key so GNM and FLAME PCA vectors are never blended together.
     prev_fits = [
         f for f in (payload.get("previous_fits") or [])
-        if isinstance(f, dict) and isinstance(f.get("beta"), list) and f.get("global_scale") is not None
+        if isinstance(f, dict)
+        and isinstance(f.get("beta"), list)
+        and f.get("global_scale") is not None
+        and f.get("basis_key", basis_key) == basis_key
     ]
     multi_scan_meta = None
     beta_export = beta_opt
@@ -1292,7 +1323,11 @@ def reconstruct_webcam_face(payload: dict, out_dir: str | Path,
 
     webcam_diag = dict(
         source="webcam_multiview_3dmm",
-        basis_model="FLAME_2023_Open_CC_BY_4.0" if "flame" in (str(basis_path or default_basis_path()).lower()) else "ICT_FaceKit_MIT",
+        basis_model=(
+            "Google_GNM_v4_Apache_2.0"
+            if "gnm" in bp_low
+            else ("FLAME_2023_Open_CC_BY_4.0" if "flame" in bp_low else "ICT_FaceKit_MIT")
+        ),
         device_label=device_label,
         matched_prior=prior["matched_profile"],
         hfov_prior_deg=prior["hfov_deg_prior"],

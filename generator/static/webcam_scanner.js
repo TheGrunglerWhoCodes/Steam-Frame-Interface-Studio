@@ -6,8 +6,8 @@
  *   1. Forehead ISO/IEC 7810 ID-1 card (85.60 x 53.98 mm) calibration frame with
  *      automatic forehead ROI quad detection + interactive 4-corner fine-tuning
  *      (plus optional known-IPD cross-check / skip-card mode).
- *   2. Guided FaceID-style multi-pose keyframes (Front, +/-25, +/-50, +/-68 profile,
- *      +/-15 pitch) with live framing, motion-blur, and neutral-expression guards,
+ *   2. Guided FaceID-style multi-pose keyframes (Front, +/-22°, +/-38°, +/-50° profile,
+ *      up/down pitch) with live framing, motion-blur, and neutral-expression guards,
  *      plus outer profile silhouette extraction on yawed views.
  *
  * Zero camera frames ever leave browser RAM; stream tracks stop the instant capture ends.
@@ -953,6 +953,15 @@ export class WebcamFaceScanner {
       this.selectedDeviceId = e.target.value || "";
       this._startCamera(this.selectedDeviceId);
     });
+    this._el("wcModelToggle")?.addEventListener("change", () => {
+      this._syncModelToggleUI();
+      // Never mix GNM v4 and FLAME 2023 PCA vectors across multi-scan averages
+      const curKey = this._selectedBasisModel();
+      if (this.previousFits.some((f) => f?.basis_key && f.basis_key !== curKey)) {
+        this.previousFits = [];
+      }
+    });
+    this._syncModelToggleUI();
 
     this._el("btnWcCaptureCard")?.addEventListener("click", () => this._captureCardFrame());
     document.addEventListener("keydown", (ev) => {
@@ -1207,6 +1216,27 @@ export class WebcamFaceScanner {
     sel.classList.toggle("hidden", cams.length <= 1);
   }
 
+  _selectedBasisModel() {
+    const tog = this._el("wcModelToggle");
+    return !tog || tog.checked ? "gnm" : "flame";
+  }
+
+  _syncModelToggleUI() {
+    const isBeta = this._selectedBasisModel() === "gnm";
+    const badge = this._el("wcModelBadge");
+    if (badge) {
+      badge.textContent = isBeta ? "Beta" : "Original";
+      badge.classList.toggle("beta", isBeta);
+      badge.classList.toggle("orig", !isBeta);
+    }
+    const attrib = this._el("wcModelAttribution");
+    if (attrib) {
+      attrib.innerHTML = isBeta
+        ? 'Face shape prior powered by <a href="https://github.com/google/GNM" target="_blank" rel="noopener noreferrer">Google GNM v4</a> (<a href="https://google.github.io/GNM/" target="_blank" rel="noopener noreferrer">Generative aNthropometric Model</a> • <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer">Apache-2.0</a>)'
+        : 'Face shape prior powered by <a href="https://flame.is.tue.mpg.de/" target="_blank" rel="noopener noreferrer">FLAME 2023 Open</a> (Li et al., SIGGRAPH Asia 2017, MPI-IS • <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC-BY-4.0</a>)';
+    }
+  }
+
   _setStatus(msg) {
     const el = this._el("wcStatusBanner");
     if (el) el.textContent = msg;
@@ -1229,6 +1259,8 @@ export class WebcamFaceScanner {
     // Hide the empty camera canvas stage cleanly during the post-solve review/averaging summary
     const stageWrap = this.modal?.querySelector(".wc-stage-wrap");
     if (stageWrap) stageWrap.classList.toggle("hidden", phase === "review");
+    const modelTog = this._el("wcModelToggle");
+    if (modelTog) modelTog.disabled = phase === "solving";
 
     document.querySelectorAll(".wc-step-pill").forEach((p) => {
       const s = p.dataset.wcStep;
@@ -1254,9 +1286,10 @@ export class WebcamFaceScanner {
         : `Scan #${Math.max(1, nScans)} Complete`;
     }
     const subEl = this._el("wcReviewSub");
+    const modelTag = this._selectedBasisModel() === "flame" ? "FLAME" : "GNM v4";
     if (subEl) {
       subEl.textContent = isAvg
-        ? `Camera stopped. ${ms.inliers} inlier scan(s) blended in FLAME space (IPD spread ${ms.ipd_spread_mm} mm).`
+        ? `Camera stopped. ${ms.inliers} inlier scan(s) blended in ${modelTag} shape space (IPD spread ${ms.ipd_spread_mm} mm).`
         : "Camera stopped. Review your solved IPD below - you can add another scan to average or continue right away.";
     }
     const ipdLbl = this._el("wcReviewIpdLabel");
@@ -1274,8 +1307,12 @@ export class WebcamFaceScanner {
       if (wc.card_tilt_deg != null) {
         pills.push(`<span class="wc-metric-pill ${wc.card_tilt_deg <= 16 ? "ok" : "warn"}">Card Tilt: ${wc.card_tilt_deg}°</span>`);
       }
-      pills.push(`<span class="wc-metric-pill ${wc.landmark_rms_px <= 3.5 ? "ok" : "warn"}">Fit: ${wc.landmark_rms_px} px RMS</span>`);
-      pills.push(`<span class="wc-metric-pill">HFOV: ${wc.hfov_solved_deg}°</span>`);
+      if (wc.landmark_rms_px != null) {
+        pills.push(`<span class="wc-metric-pill ${wc.landmark_rms_px <= 3.5 ? "ok" : "warn"}">Fit: ${wc.landmark_rms_px} px RMS</span>`);
+      }
+      if (wc.hfov_solved_deg != null) {
+        pills.push(`<span class="wc-metric-pill">HFOV: ${wc.hfov_solved_deg}°</span>`);
+      }
       pills.push(`<span class="wc-metric-pill ${wc.quality_grade === "good" ? "ok" : "warn"}">Quality: ${wc.quality_grade}</span>`);
       metricsEl.innerHTML = pills.join("");
     }
@@ -2259,10 +2296,12 @@ export class WebcamFaceScanner {
     const ipdRaw = ipdEl ? parseFloat(ipdEl.value) : NaN;
     const knownIpd = Number.isFinite(ipdRaw) && ipdRaw >= 48 && ipdRaw <= 80 ? ipdRaw : null;
 
+    const basisModel = this._selectedBasisModel();
     const payload = {
       img_w: this.imgW,
       img_h: this.imgH,
       device_label: this.deviceLabel,
+      basis_model: basisModel,
       card_calibration: {
         card_corners_px: this.skipCardMode ? null : this.cardCorners,
         landmarks_2d: this.skipCardMode ? null : this.cardLmPx,

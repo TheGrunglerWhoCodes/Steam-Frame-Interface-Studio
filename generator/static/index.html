@@ -1065,8 +1065,15 @@
       </div>
     </div>
 
-    <div style="font-size:10px; color:var(--muted); text-align:right; margin-top:4px; opacity:0.85;">
-      Face shape prior powered by <a href="https://flame.is.tue.mpg.de/" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">FLAME 2023 Open</a> (Li et al., SIGGRAPH Asia 2017, MPI-IS • <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">CC-BY-4.0</a>)
+    <div class="wc-modal-footer">
+      <label class="wc-model-switch" for="wcModelToggle" title="Switch between Beta (Google GNM v4, higher brow/temple accuracy) and Original (FLAME 2023 Open fallback)">
+        <input type="checkbox" id="wcModelToggle" checked />
+        <span class="wc-switch-track" aria-hidden="true"><span class="wc-switch-thumb"></span></span>
+        <span class="wc-switch-label">Mesh Mapping Model (Beta/Original): <b id="wcModelBadge" class="wc-model-badge beta">Beta</b></span>
+      </label>
+      <div class="wc-model-attrib" id="wcModelAttribution">
+        Face shape prior powered by <a href="https://github.com/google/GNM" target="_blank" rel="noopener noreferrer">Google GNM v4</a> (<a href="https://google.github.io/GNM/" target="_blank" rel="noopener noreferrer">Generative aNthropometric Model</a> • <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener noreferrer">Apache-2.0</a>)
+      </div>
     </div>
   </div>
 </div>

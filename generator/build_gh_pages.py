@@ -20,7 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GEN_ROOT = REPO_ROOT / "generator"
 
-# Optional hardware add-on STLs (Ambilight diffusers, Forehead Pod, Tundra mount) are currently
+# Optional hardware add-on STLs (LED diffusers, Forehead Pod, Tundra mount) are currently
 # excluded from the static web bundle until those hardware add-ons are ready to ship.
 LOCKED_ACCESSORY_SOURCES: list[tuple[Path, str]] = []
 
@@ -120,19 +120,26 @@ def build_static_site(out_dir: Path) -> dict:
             "dst": f"generator/assets/locked/{fn}",
         })
 
-    # 6b. Lazy-loaded CC-BY-4.0 FLAME 2023 Open basis & MediaPipe models (~1.5 MB basis, fetched ONLY on click!)
+    # 6b. Lazy-loaded parametric face bases (Google GNM v4 Beta default + FLAME 2023 Open Original fallback)
+    #     and self-hosted MediaPipe models - fetched ONLY on demand (only the single selected basis enters RAM!).
     webcam_files: list[dict[str, str]] = []
     wc_src_dir = GEN_ROOT / "assets" / "webcam_scanner"
     if wc_src_dir.exists():
+        has_gnm = (wc_src_dir / "gnm_face_basis.npz").exists()
         has_flame = (wc_src_dir / "flame_face_basis.npz").exists()
-        active_basis_name = "flame_face_basis.npz" if has_flame else "ict_face_basis.npz"
-        skip_legacy = {"ict_face_basis.npz", "ICT_FACEKIT_LICENSE.txt", "ICT_FACEKIT_CREDITS.md"} if has_flame else set()
+        skip_legacy = {"ict_face_basis.npz", "ICT_FACEKIT_LICENSE.txt", "ICT_FACEKIT_CREDITS.md"} if (has_gnm or has_flame) else set()
+        basis_models = {
+            "gnm_face_basis.npz": "gnm",
+            "flame_face_basis.npz": "flame",
+            "ict_face_basis.npz": "ict",
+        }
         for p in sorted(wc_src_dir.iterdir()):
             if not p.is_file() or p.name in skip_legacy:
                 continue
             _copy(p, out_dir / "assets" / "webcam_scanner" / p.name)
-            if p.name == active_basis_name:
+            if p.name in basis_models:
                 webcam_files.append({
+                    "model": basis_models[p.name],
                     "src": f"assets/webcam_scanner/{p.name}",
                     "dst": f"generator/assets/webcam_scanner/{p.name}",
                 })
