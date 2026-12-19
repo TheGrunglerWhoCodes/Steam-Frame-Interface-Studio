@@ -1218,7 +1218,7 @@ export class WebcamFaceScanner {
 
   _selectedBasisModel() {
     const tog = this._el("wcModelToggle");
-    return !tog || tog.checked ? "gnm" : "flame";
+    return tog && tog.checked ? "flame" : "gnm";
   }
 
   _syncModelToggleUI() {
